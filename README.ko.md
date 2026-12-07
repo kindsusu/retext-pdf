@@ -37,8 +37,9 @@ PDF의 텍스트를 직접 고치고, 민감한 글자를 실제로 제거하는
 - **6.1.1:** 글자가 없는 PDF 두 종류에도 글자 인식(OCR)을 권합니다 — 쪽을 띠 모양 그림 여러 장으로 쪼갠 PDF, 글자를 도형(윤곽선)으로 바꿔 저장한 PDF. 전에는 알림이 뜨지 않아 글자를 고를 수 없는 이유를 알기 어려웠습니다.
 - **6.1.2:** 스캔한 쪽을 글자 인식(OCR)한 뒤 줄을 가리면 쪽 전체가 하얘지던 문제를 고쳤습니다(옆으로 눕혀 저장한 스캔본 등). 인식한 낱말을 고칠 때 쪽 위아래로 흰 띠가 생기던 문제도 고쳤습니다.
 - **6.1.3:** 이름에 한글이 든 PDF를 더블클릭하거나 "연결 프로그램"으로 열어 앱이 켜지면 "PDF를 열지 못했습니다: Aborted(Assertion failed)"가 뜨고 그 뒤 모든 PDF가 열리지 않던 문제를 고쳤습니다.
+- **6.1.4:** 글자 인식(OCR)한 스캔 쪽에서 두 가지를 고쳤습니다. 영역을 끌어 가리면 끈 영역보다 넓게(표 칸 테두리까지) 가려지던 문제, [글자 고치기]로 인식한 글자를 누르면 쪽 전체 스캔 그림이 잡히던 문제입니다.
 
-전체 내용: [v6.1.0 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.0) · [v6.1.1 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.1) · [v6.1.2 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.2) · [v6.1.3 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.3)
+전체 내용: [v6.1.0 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.0) · [v6.1.1 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.1) · [v6.1.2 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.2) · [v6.1.3 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.3) · [v6.1.4 릴리스](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.4)
 
 ## 6.0의 새 기능
 
