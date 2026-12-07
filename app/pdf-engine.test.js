@@ -1268,5 +1268,16 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     console.log('2단계 엔진 도구 OK');
   }
 
+  // 한글 경로로 실행된 앱: 패키징 exe는 argv[1]이 연 파일 경로다. `node -e 코드 <경로>`도 argv[1]이 그 경로라 같은 조건이 된다.
+  // thisProgram을 고정하지 않으면 PDFium 초기화가 "Aborted(Assertion failed)"로 죽는다
+  {
+    const { spawnSync } = require('child_process');
+    const code = `require(${JSON.stringify(path.join(__dirname, 'pdf-engine.js'))}).open(require('fs').readFileSync(${JSON.stringify(path.join(WS, '독서모임_안내.pdf'))}))`
+      + `.then((d) => { console.log('pages=' + d.pageCount); d.close(); }, (e) => { console.log('FAIL ' + e.message); process.exit(1); })`;
+    const r = spawnSync(process.execPath, ['-e', code, 'C:\\문서\\계약서 사본.pdf'], { encoding: 'utf8' });
+    assert.ok(r.status === 0 && /pages=\d+/.test(r.stdout), `한글 argv[1]로 PDFium 초기화 실패: ${r.stdout}${r.stderr}`);
+    console.log('한글 경로 실행 인자 OK');
+  }
+
   console.log('\nOK — 모든 검사 통과');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

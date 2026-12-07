@@ -126,7 +126,10 @@ let _P = null;
 function pdfium() {
   return _P ||= (async () => {
     const wasmBinary = fs.readFileSync(require.resolve('@embedpdf/pdfium/pdfium.wasm'));
-    const P = await require('@embedpdf/pdfium').init({ wasmBinary });
+    // thisProgram을 고정한다: 지정하지 않으면 emscripten이 process.argv[1]을 환경변수 '_'로 넣는데, 패키징 exe를
+    // 한글 경로 PDF로 실행하면(더블클릭·연결 프로그램) argv[1]이 그 경로라 ASCII 검사 assert에서
+    // "Aborted(Assertion failed)"로 초기화가 죽고, 그 세션의 모든 PDF 열기가 실패했다(2026-12-07)
+    const P = await require('@embedpdf/pdfium').init({ thisProgram: 'retext-pdf', wasmBinary });
     P.PDFiumExt_Init();
     require('./pdf-system-fonts').install(P);
     return P;
