@@ -2,7 +2,7 @@
 
 > Formerly named EDITOR_KIM (renamed in v4.0.0). The repository moved to `kindsusu/retext-pdf`; GitHub redirects the old URL.
 
-[![Release](https://img.shields.io/github/v/release/kindsusu/retext-pdf?label=release)](https://github.com/kindsusu/retext-pdf/releases/latest) [![CI](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml/badge.svg)](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4) [![License](https://img.shields.io/badge/license-personal%20use-lightgrey)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/kindsusu/retext-pdf?label=release)](https://github.com/kindsusu/retext-pdf/releases/latest) [![CI](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml/badge.svg)](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 ![Retext PDF](assets/hero.png)
 
@@ -206,8 +206,6 @@ workspace/              fictional test documents
 - A stamp placed on a rotated page rotates with the page. Stamps in the library cannot be renamed.
 - Password protection and edits to a signed PDF rewrite the file, so existing digital signatures become invalid (signed originals are saved to a copy).
 - The Releases installers are not code-signed; use the Microsoft Store version to avoid the SmartScreen warning.
-- Review the license before business or commercial use.
-
 ## License
 
-Free for personal, non-commercial use. Company, workplace, or commercial use requires prior written permission from the copyright holder. See [LICENSE](LICENSE).
+Retext PDF is open source under the [Apache License 2.0](LICENSE). You may use, modify, and redistribute it, including for business or commercial use, under that license. The name "Retext PDF" and its logo are not licensed: distribute modified versions under a different name (see [NOTICE](NOTICE)). Bundled third-party components keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

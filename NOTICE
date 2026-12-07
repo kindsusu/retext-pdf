@@ -1,0 +1,13 @@
+Retext PDF
+Copyright 2026 kindsusu
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The name "Retext PDF" and its logo are trademarks of the copyright holder and
+are not licensed under the Apache License (see section 6 of the License).
+Distribute modified versions under a different name.
+
+This product bundles third-party components, including PDFium, @embedpdf/pdfium,
+fontkit, Electron, tesseract.js, tesseract.js-core, tessdata_fast, Hunspell
+(hunspell-wasm), hunspell-dict-ko and dictionary-en. Each remains under its own
+license. See THIRD-PARTY-NOTICES.md for the list, sources and hashes.

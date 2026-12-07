@@ -37,11 +37,11 @@ Partner Center → 속성 → "추가 라이선스 조항"에 넣는다. 저장�
 
 **한국어**
 
-> 개인이 비상업적 목적으로 사용하는 것은 무료입니다. 회사·기관·단체가 업무에 쓰거나 상업적으로 사용하려면 저작권자(kindsusu)의 사전 서면 승인이 필요합니다. 승인 문의: https://github.com/kindsusu/retext-pdf/issues. 전체 조항: https://github.com/kindsusu/retext-pdf/blob/main/LICENSE. 이 소프트웨어는 "있는 그대로" 제공되며, 중요한 문서는 사본으로 작업하고 결과를 직접 확인하십시오.
+> Retext PDF는 Apache License 2.0을 따르는 오픈소스이며 개인·업무·상업 용도 모두 무료입니다. 전체 조항: https://github.com/kindsusu/retext-pdf/blob/main/LICENSE. 이 소프트웨어는 "있는 그대로" 제공되며, 중요한 문서는 사본으로 작업하고 결과를 직접 확인하십시오.
 
 **English**
 
-> Free for personal, non-commercial use. Use by companies, institutions or organizations for their work, or any commercial use, requires prior written approval from the copyright holder (kindsusu). Requests: https://github.com/kindsusu/retext-pdf/issues. Full terms: https://github.com/kindsusu/retext-pdf/blob/main/LICENSE. Provided "as is"; work on copies of important documents and verify results yourself.
+> Retext PDF is open source under the Apache License 2.0 and free for personal, work and commercial use. Full terms: https://github.com/kindsusu/retext-pdf/blob/main/LICENSE. Provided "as is"; work on copies of important documents and verify results yourself.
 
 ---
 
@@ -65,7 +65,7 @@ Retext PDF는 PDF를 그림처럼 덮어쓰는 대신 문서 안의 글자를 �
 
 문서는 PC 안에서만 처리하며 PC 밖으로 보내지 않습니다. 글자 인식과 맞춤법 검사도 인터넷 없이 PC 안에서 합니다. 계정이나 인터넷 연결 없이 모든 기능을 쓸 수 있고, 개발자는 어떤 데이터도 수집하지 않습니다.
 
-개인의 비상업적 사용은 무료입니다. 회사·기관의 업무 사용은 사전 승인이 필요합니다(추가 라이선스 조항 참고).
+Apache License 2.0 오픈소스로, 개인·업무·상업 용도 모두 무료입니다.
 
 ### 주요 기능 (최대 20개, 각 200자)
 
@@ -128,7 +128,7 @@ Open several documents in tabs, find any command with command search (Ctrl+Q), a
 
 Documents are processed only on your PC and never leave it. OCR and spell check also run offline on your PC. Every feature works without an account or an internet connection, and the developer collects no data.
 
-Free for personal, non-commercial use. Work use by companies or institutions requires prior approval (see additional license terms).
+Open source under the Apache License 2.0, free for personal, work and commercial use.
 
 ### Product features (up to 20, 200 characters each)
 

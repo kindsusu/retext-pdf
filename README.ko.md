@@ -2,7 +2,7 @@
 
 > 옛 이름은 EDITOR_KIM입니다(v4.0.0에서 이름을 바꿨습니다). 저장소도 `kindsusu/retext-pdf`로 옮겼고 옛 주소는 GitHub이 새 주소로 연결합니다.
 
-[![Release](https://img.shields.io/github/v/release/kindsusu/retext-pdf?label=release)](https://github.com/kindsusu/retext-pdf/releases/latest) [![CI](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml/badge.svg)](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4) [![License](https://img.shields.io/badge/license-personal%20use-lightgrey)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/kindsusu/retext-pdf?label=release)](https://github.com/kindsusu/retext-pdf/releases/latest) [![CI](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml/badge.svg)](https://github.com/kindsusu/retext-pdf/actions/workflows/ci.yml) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 ![Retext PDF](assets/hero.png)
 
@@ -206,8 +206,6 @@ workspace/              가상 테스트 문서
 - 회전한 쪽에 찍은 도장은 쪽과 함께 돌아갑니다. 도장 보관함의 도장은 이름을 바꿀 수 없습니다.
 - 암호 걸기와 전자서명된 PDF 고치기는 파일을 새로 쓰므로 기존 전자서명은 무효가 됩니다(서명된 원본은 사본으로 저장).
 - Releases의 설치 파일은 코드 서명이 없습니다. SmartScreen 경고 없이 쓰려면 Microsoft Store판을 받으세요.
-- 상업·업무용 사용은 라이선스를 확인해야 합니다.
-
 ## 라이선스
 
-개인·비상업 용도는 무료입니다. 회사·업무·상업적 사용은 저작권자의 사전 서면 승인이 필요합니다. 자세한 내용은 [LICENSE](LICENSE)를 확인하세요.
+Retext PDF는 [Apache License 2.0](LICENSE)을 따르는 오픈소스입니다. 회사·업무·상업적 용도를 포함해 이 라이선스 조건에 따라 자유롭게 쓰고, 고치고, 재배포할 수 있습니다. 다만 "Retext PDF" 이름과 로고는 허락 대상이 아니므로 수정본은 다른 이름으로 배포하세요([NOTICE](NOTICE) 참고). 함께 들어 있는 제3자 구성요소는 각자의 라이선스를 따릅니다([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
