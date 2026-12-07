@@ -27,6 +27,12 @@ Requirements: Windows 10 or 11 (x64), about 400 MB of disk space. No account or 
 
 **First launch and SmartScreen (Releases installers only).** The Releases builds are not code-signed, so Windows may show "Windows protected your PC". Check that the file came from this repository's Releases page, then choose **More info → Run anyway**. Alternatively, right-click the downloaded file → **Properties** → tick **Unblock** → OK. Do not turn off Microsoft Defender to get past the warning.
 
+## What's new in 6.2
+
+- **Check marks.** A new **체크** (Check) tool on the Home tab (shortcut **K**): click a form box to place a ✔ or ✓ centered on that spot, and click a check again to remove it. The tool stays on, so you can check several boxes in a row; press Esc to stop. Pick the shape, size and color in the bar above the page. A placed check is ordinary text, so **글자 고치기** (Edit text) can move, resize or recolor it, and each check or removal is one undo step.
+
+Full notes: [v6.2.0 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.2.0).
+
 ## What's new in 6.1
 
 - **Open text files.** `.txt` opens in a plain editor (no preview). The encoding is detected (UTF-8, UTF-8/UTF-16 with BOM, and Korean CP949), and saving keeps the same encoding and line endings; if a character cannot be written in CP949, the app asks before saving as UTF-8. `.markdown` opens like `.md`.

@@ -1,6 +1,6 @@
 # Microsoft Store 제출서 문안 (Partner Center에 붙여 넣을 내용)
 
-작성 2026-10-02(2026-10-03 AI 기능 제거·앱 이름 변경 반영, 2026-10-14 5.0.0 기능 반영, 2026-10-15 5.1.0 기능 반영, 2026-10-15 6.0.0 기능 반영, 2026-10-16 6.1.0 기능 반영, 2026-10-26 6.1.1 반영, 2026-11-09 6.1.2 반영, 2026-12-07 6.1.3·6.1.4 반영) · 기준 버전 6.1.4 · 언어: 한국어(ko-KR), 영어(en-US)
+작성 2026-10-02(2026-10-03 AI 기능 제거·앱 이름 변경 반영, 2026-10-14 5.0.0 기능 반영, 2026-10-15 5.1.0 기능 반영, 2026-10-15 6.0.0 기능 반영, 2026-10-16 6.1.0 기능 반영, 2026-10-26 6.1.1 반영, 2026-11-09 6.1.2 반영, 2026-12-07 6.1.3·6.1.4·6.2.0 반영) · 기준 버전 6.2.0 · 언어: 한국어(ko-KR), 영어(en-US)
 
 ## 기본 정보
 
@@ -59,7 +59,7 @@ Retext PDF는 PDF를 그림처럼 덮어쓰는 대신 문서 안의 글자를 �
 
 가리기는 글자를 검은 상자로 덮기만 하지 않습니다. PDF에서 글자를 실제로 지우고, 페이지 텍스트를 다시 읽어 지워졌는지 확인합니다. 사각형으로 가리면 그 아래 글자와 그림 픽셀, 겹치는 주석까지 지웁니다. 이메일·전화번호·주민등록번호·사업자등록번호·카드번호를 찾아 한꺼번에 가리고, 문서 정보·메타데이터·첨부 파일·스크립트 같은 숨은 데이터도 지울 수 있습니다.
 
-스캔한 문서는 글자 인식(OCR, 한국어·영어)으로 찾고 복사하고 고칠 수 있게 만듭니다. Word(DOCX)·한글(HWPX)·Markdown으로 내보내고, 두 PDF를 나란히 비교하고, 여러 파일을 한꺼번에 처리합니다. 양식 채우기, 주석, 링크, 첨부 파일, 워터마크, 머리말·꼬리말, 쪽 번호와 베이츠 번호, 목차와 문서 정보 고치기, 쪽 자르기와 쪽 크기 바꾸기, 쪽 정리·회전·분할·병합, 이미지로 내보내기, 용량 줄이기, 도장·서명 보관함, 인쇄, 암호(AES-256)를 지원합니다. 긴 작업은 진행 창에서 취소할 수 있고, 거의 모든 편집은 실행 취소할 수 있습니다.
+스캔한 문서는 글자 인식(OCR, 한국어·영어)으로 찾고 복사하고 고칠 수 있게 만듭니다. Word(DOCX)·한글(HWPX)·Markdown으로 내보내고, 두 PDF를 나란히 비교하고, 여러 파일을 한꺼번에 처리합니다. 양식 채우기, 주석, 링크, 첨부 파일, 워터마크, 머리말·꼬리말, 쪽 번호와 베이츠 번호, 목차와 문서 정보 고치기, 쪽 자르기와 쪽 크기 바꾸기, 쪽 정리·회전·분할·병합, 이미지로 내보내기, 용량 줄이기, 체크 표시, 도장·서명 보관함, 인쇄, 암호(AES-256)를 지원합니다. 긴 작업은 진행 창에서 취소할 수 있고, 거의 모든 편집은 실행 취소할 수 있습니다.
 
 여러 문서를 탭으로 열고, 명령 검색(Ctrl+Q)으로 기능을 바로 찾으며, 어두운 테마도 고를 수 있습니다. Markdown 문서는 왼쪽에서 고치고 오른쪽에서 바로 결과를 봅니다. 텍스트(.txt) 파일은 원래 인코딩과 줄바꿈 그대로 고치고, 그림(PNG·JPG·WebP·GIF·BMP)은 PDF로 열거나 여러 장을 한 PDF로 합칩니다.
 
@@ -85,17 +85,17 @@ Apache License 2.0 오픈소스로, 개인·업무·상업 용도 모두 무료�
 14. 쪽 정리·회전·순서 바꾸기·자르기·쪽 크기 바꾸기·분할·병합
 15. 페이지를 PNG·JPEG로 내보내기, 이미지 PDF로 저장, 용량 줄이기(여러 파일 한 번에)
 16. 문서 탭, 명령 검색(Ctrl+Q, 초성으로도), 어두운 테마, 두 쪽 보기와 읽기 모드
-17. 글자 선택·복사, 영역 스냅샷, 글 상자, 도장·서명 보관함, 그림 넣기
+17. 글자 선택·복사, 영역 스냅샷, 글 상자, 체크 표시(✔·✓), 도장·서명 보관함, 그림 넣기
 18. 암호 PDF 열기와 암호 걸어 저장(AES-256), 전자서명된 PDF 알림과 사본 저장
 19. Markdown 편집과 실시간 미리보기, 텍스트(.txt) 편집(인코딩 유지), 그림을 PDF로 열기·여러 그림 합치기
 20. 문서는 PC 안에서만 처리, 데이터 수집 없음, 거의 모든 편집 실행 취소
 
-### 이 버전의 새로운 기능 (6.1.4)
+### 이 버전의 새로운 기능 (6.2.0)
 
+6.2.0: 홈 [체크] 도구 — 양식 칸을 누르면 그 자리에 ✔·✓가 찍히고, 다시 누르면 지워집니다. 모양·크기·색을 고를 수 있습니다.
 6.1.4: 글자 인식한 스캔 쪽에서 영역 가리기가 끈 영역보다 넓게 가려지던 문제와, 글자 고치기로 누르면 스캔 그림이 잡히던 문제를 고쳤습니다.
 6.1.3: 이름에 한글이 든 PDF를 더블클릭해 앱을 열면 PDF가 열리지 않던 문제를 고쳤습니다.
 6.1.2: 스캔한 쪽을 글자 인식한 뒤 줄을 가리면 쪽 전체가 하얘지던 문제를 고쳤습니다.
-6.1.1: 쪽을 띠 모양 그림 여러 장으로 쪼갠 PDF와 글자를 도형(윤곽선)으로 바꿔 저장한 PDF에도 글자 인식(OCR)을 권합니다.
 텍스트 파일 열기: .txt를 미리보기 없는 편집 칸으로 엽니다. 인코딩(UTF-8·UTF-16·한국어 CP949)을 알아보고, 저장할 때 같은 인코딩과 줄바꿈으로 씁니다. .markdown도 .md처럼 엽니다.
 그림을 PDF로 열기: PNG·JPG·WebP·GIF(첫 장면)·BMP를 한 쪽짜리 PDF로 열고, 여러 장을 한 PDF로 합칠 수 있습니다. 그다음 가리기·글자 인식·서명·저장을 그대로 씁니다.
 연결 프로그램: Markdown·텍스트·그림 파일의 "연결 프로그램" 목록에 Retext PDF가 나옵니다. 기본 앱은 바꾸지 않습니다.
@@ -124,7 +124,7 @@ Click a line and edit it right on the page. Edited text is redrawn in the origin
 
 Redaction does more than draw a black box. It removes the characters from the PDF and re-extracts the page text to confirm they are gone. A rectangle redaction also removes the text, image pixels and overlapping annotations under the box. Find email addresses, phone numbers, ID numbers, business registration numbers and card numbers and redact them in one go, and remove hidden data such as document info, metadata, attachments and scripts.
 
-Offline OCR (Korean and English) makes scanned pages searchable, copyable and editable. Export to Word (DOCX), Hangul (HWPX) or Markdown, compare two PDFs side by side, and process many files in one batch. Fill forms, add annotations, links and attachments, watermarks, headers and footers, page numbers and Bates numbers, edit the outline and document info, crop and resize pages, organize, rotate, split and merge pages, export images, reduce file size, keep a stamp and signature library, print, and protect copies with a password (AES-256). Long operations show progress and can be cancelled, and almost every edit can be undone.
+Offline OCR (Korean and English) makes scanned pages searchable, copyable and editable. Export to Word (DOCX), Hangul (HWPX) or Markdown, compare two PDFs side by side, and process many files in one batch. Fill forms, add annotations, links and attachments, watermarks, headers and footers, page numbers and Bates numbers, edit the outline and document info, crop and resize pages, organize, rotate, split and merge pages, export images, reduce file size, place check marks, keep a stamp and signature library, print, and protect copies with a password (AES-256). Long operations show progress and can be cancelled, and almost every edit can be undone.
 
 Open several documents in tabs, find any command with command search (Ctrl+Q), and switch to a dark theme. Markdown documents are edited on the left with a live preview on the right. Text (.txt) files keep their encoding and line endings, and images (PNG, JPG, WebP, GIF, BMP) open as a PDF or merge into one PDF.
 
@@ -150,17 +150,17 @@ Open source under the Apache License 2.0, free for personal, work and commercial
 14. Organize, rotate, reorder, crop, resize, split and merge pages
 15. Export pages as PNG or JPEG, save an image-only PDF, and reduce file size for many files at once
 16. Document tabs, command search (Ctrl+Q), dark theme, two-page view and reading mode
-17. Select and copy text, area snapshots, text boxes, a stamp and signature library, and images
+17. Select and copy text, area snapshots, text boxes, check marks (✔ or ✓), a stamp and signature library, and images
 18. Open password-protected PDFs, save copies with an AES-256 password, and get a warning for digitally signed PDFs
 19. Markdown editing with live preview, plain-text (.txt) editing that keeps the encoding, and images opened or merged as a PDF
 20. Documents stay on your PC with no data collection, and almost every edit can be undone
 
-### What's new in this version (6.1.4)
+### What's new in this version (6.2.0)
 
+6.2.0: New Check tool on the Home tab: click a form box to place a ✔ or ✓ there, click it again to remove it, and pick the shape, size and color.
 6.1.4: On scanned pages after OCR, redacting an area no longer covers more than the area, and Edit text no longer grabs the scan image.
 6.1.3: Fixed PDFs failing to open when the app was started from a PDF whose path contains Korean characters.
 6.1.2: Fixed redacting a recognized line on a scanned page turning the whole page white.
-6.1.1: OCR is now suggested for PDFs split into many image strips and for PDFs whose text was saved as outlines.
 Open text files: .txt opens in a plain editor. The encoding (UTF-8, UTF-16 or Korean CP949) is detected, and saving keeps the same encoding and line endings. .markdown opens like .md.
 Open images as a PDF: PNG, JPG, WebP, GIF (first frame) and BMP open as a one-page PDF, and several images can be merged into one PDF. Then redact, run OCR, sign or save it like any PDF.
 Open with: Retext PDF appears in the Windows "Open with" list for Markdown, text and image files. Your default apps are not changed.
