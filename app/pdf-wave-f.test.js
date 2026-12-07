@@ -171,9 +171,9 @@ const line = (objs, seps = []) => ({ objs, seps, text: objs.map((o, j) => (j ? s
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
     for (const u of ['app/spell-worker.js', 'app/spell-core.js', 'node_modules/hunspell-wasm/**', 'node_modules/hunspell-dict-ko/**', 'node_modules/dictionary-en/**']) assert.ok(pkg.build.asarUnpack.includes(u), `asarUnpack ${u}`);
     assert.deepStrictEqual([pkg.dependencies['hunspell-wasm'], pkg.dependencies['hunspell-dict-ko'], pkg.dependencies['dictionary-en']], ['0.3.0', '0.1.0', '4.0.0'], '정확한 판으로 고정');
-    const notices = fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8'), lic = fs.readFileSync(path.join(__dirname, '..', 'LICENSE'), 'utf8');
+    const notices = fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8'), lic = fs.readFileSync(path.join(__dirname, '..', 'NOTICE'), 'utf8');
     for (const h of ['de5c54d313dbbf781a8b521129ca3ec3e0fa128263aeefd2f31e339a85a9f53e', '7ae3b3ca5ea1b344129d2e425c46e77fc36dc353c2afe8fb0f4b5093ff92d873', 'f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647']) assert.ok(notices.includes(h), `알림에 해시 ${h.slice(0, 8)}`);
-    assert.ok(/hunspell-dict-ko/.test(lic) && /hunspell-wasm/.test(lic) && /dictionary-en/.test(lic), 'LICENSE §6 목록');
+    assert.ok(/hunspell-dict-ko/.test(lic) && /hunspell-wasm/.test(lic) && /dictionary-en/.test(lic), 'NOTICE 제3자 구성요소 목록');
     lap('맞춤법 사전(판정·제안·영어·성능·사용자 사전·무시·네트워크 차단) 통과');
   }
 
