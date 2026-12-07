@@ -1433,3 +1433,28 @@ function fnBodyOf(src, sig) { const k = src.indexOf(sig); assert.ok(k >= 0, `${s
   assert.ok(pkg.scripts.test.includes('node app/open-formats.test.js'), 'npm test에 v6.1 시험');
   console.log('OK — v6.1 열 수 있는 파일(.markdown·.txt·그림)·연결 프로그램 목록(NSIS·Store)·패키지 정리 단언 통과');
 }
+
+// v6.1.4: 그림 상자 쌓임 — OCR한 스캔 쪽에서 글자 고치기가 쪽 전체 그림을 잡던 문제(2026-12-07 사용자 보고). 판단은 UM.imageStacking(순수 함수)
+{
+  const UM = require('./ui-model');
+  const R = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const page = R(0, 0, 595, 842);
+  const line = (parts) => ({ parts: parts.map(([idx, b, hidden]) => ({ idx, bounds: b, hidden: !!hidden })) });
+  // 스캔(그림 0번) 위 OCR 투명 글자 줄들 → 첫 겹치는 줄 앞(밑)으로, 클릭 통과
+  assert.deepStrictEqual(UM.imageStacking({ idx: 0, bounds: page }, [line([[1, R(50, 700, 200, 720), true]]), line([[2, R(50, 600, 200, 620), true]])]), { before: 0, bg: true }, '스캔 그림은 OCR 글자 밑·클릭 통과');
+  // 띠로 쪼갠 스캔: 쪽 일부만 덮는 띠도 그 위 OCR 글자가 있으면 같다
+  assert.deepStrictEqual(UM.imageStacking({ idx: 3, bounds: R(0, 600, 595, 630) }, [line([[1, R(50, 700, 200, 720), true]]), line([[9, R(50, 605, 200, 625), true]])]), { before: 1, bg: true }, '띠 스캔은 겹치는 줄 밑');
+  // 글자 위에 찍은 도장(나중 그림): 그대로 위
+  assert.deepStrictEqual(UM.imageStacking({ idx: 9, bounds: R(100, 690, 160, 740) }, [line([[1, R(50, 700, 200, 720)]])]), { before: -1, bg: false }, '도장은 글자 위');
+  // 같은 줄 앞 글자 위 도장: 줄 상자는 겹쳐도 겹치는 조각이 앞 글자뿐이면 위에 남는다
+  assert.deepStrictEqual(UM.imageStacking({ idx: 5, bounds: R(40, 695, 90, 725) }, [line([[1, R(50, 700, 80, 720)], [8, R(300, 700, 400, 720)]])]), { before: -1, bg: false }, '조각마다 겹침을 본다');
+  // 보이는 글자 밑 배경 그림(슬라이드): 밑으로 가지만 클릭은 그대로 잡힌다
+  assert.deepStrictEqual(UM.imageStacking({ idx: 0, bounds: page }, [line([[1, R(50, 700, 200, 720)]])]), { before: 0, bg: false }, '보이는 글자 밑 배경은 선택할 수 있다');
+  // 나중에 그린 가림 상자와 겹치면 그 밑으로
+  assert.deepStrictEqual(UM.imageStacking({ idx: 0, bounds: page }, [line([[0, R(0, 0, 1, 1)]]), { parts: [{ idx: 4, bounds: R(10, 10, 50, 50), hidden: false }] }]), { before: 1, bg: false }, '가림 상자 밑');
+  const ov = script.slice(script.indexOf('function drawOverlay('), script.indexOf('function attachResize('));
+  assert.match(ov, /UM\.imageStacking\(/, 'drawOverlay가 imageStacking으로 정한다');
+  assert.match(ov, /wrap\.insertBefore\(im\.box, stack\[before\]\.box\)/, '그림 상자를 겹치는 첫 상자 앞(밑)으로');
+  assert.match(html, /\.pdfImage\.pdfImageBg\{pointer-events:none\}\.pdfImage\.pdfImageBg \.pdfImageHandle\{pointer-events:auto\}/, '클릭 통과 그림도 손잡이는 잡힌다');
+  console.log('OK — 그림 상자 쌓임(스캔 밑·도장 위·띠 스캔·배경 선택·클릭 통과) 단언 통과');
+}

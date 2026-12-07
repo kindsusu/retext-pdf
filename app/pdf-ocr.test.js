@@ -185,8 +185,14 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
     // 진짜 가리기: OCR 글자를 덮은 영역을 가리면 그 낱말이 파일에서 사라진다(그림 픽셀도 칠한다)
     const t = scan.truth['개인정보'], box = { x0: t.x0 - 2, y0: t.y0 - 2, x1: t.x1 + 2, y1: t.y1 + 2 };
     const before = e._renderRaw(0, 1);
+    // 보이지 않는 낱말의 줄 높이는 그 낱말 글자 크기로만 잰다(같은 줄 다른 낱말 상자로 넓히지 않는다)
+    const hw = e.objects(0).find((o) => o.ocr === 'search' && o.text.trim() === '개인정보'), band = e.lineBand(0, hw);
+    assert.ok(band && Math.abs(band.y0 - (band.y - 0.25 * band.em)) < 1e-6 && Math.abs(band.y1 - (band.y + 0.85 * band.em)) < 1e-6, `투명 글자 줄 높이: ${JSON.stringify(band)}`);
     const rr = redactArea(e, 0, box, { color: [0, 0, 0, 255] });
     assert.ok(rr.images.painted >= 1, '그림 픽셀도 칠한다');
+    // 덮개는 끌어 감싼 영역 안에만 — OCR 낱말 줄 덮개가 영역 밖(표 칸 테두리)까지 지우지 않는다(2026-12-07 사용자 보고)
+    const out = e.objects(0).filter((o) => o.mask && (o.bounds.x0 < box.x0 - 0.01 || o.bounds.y0 < box.y0 - 0.01 || o.bounds.x1 > box.x1 + 0.01 || o.bounds.y1 > box.y1 + 0.01));
+    assert.deepStrictEqual(out.map((o) => o.bounds), [], `영역(${JSON.stringify(box)}) 밖으로 나간 덮개`);
     const red = await open(e.save());
     assert.strictEqual(red.find(0, '개인정보').length, 0, '가린 OCR 낱말은 찾히지 않는다');
     assert.ok(!red.pageChars(0).text.includes('개인정보'), '글자 추출에도 없다');

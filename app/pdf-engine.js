@@ -2430,8 +2430,11 @@ function openWith(P, buffer, password) {
       const em = (item.size || 0) * item.matrix[3], y = item.matrix[5], PAD = 0.5;
       if (!(em > 0)) return null;
       let y0 = y - 0.25 * em, y1 = y + 0.85 * em;
+      // 보이지 않는 글자(OCR 검색용 층)는 같은 줄 객체 상자로 넓히지 않고, 보이는 줄을 넓히는 데도 쓰지 않는다. 그 글꼴은 잉크 높이를
+      // OCR 줄 상자에 맞춰 키운 것이라 괄호 같은 글자의 상자가 줄 칸보다 커서, 가린 덮개가 표 칸 위아래 테두리까지 지웠다(2026-12-07 사용자 보고)
+      if (item.hidden) return { y, em, y0, y1 };
       for (const o of all) {
-        if (o.type !== 'text' || o.mask || !o.bounds || !flat(o.matrix) || !(o.text || '').trim()) continue;
+        if (o.type !== 'text' || o.mask || o.hidden || !o.bounds || !flat(o.matrix) || !(o.text || '').trim()) continue;
         const oem = (o.size || 0) * o.matrix[3];
         if (Math.abs(o.matrix[5] - y) > 0.2 * em || !(oem >= 0.8 * em && oem <= 1.25 * em)) continue;
         if (o.bounds.y1 - o.bounds.y0 > 1.6 * em) continue; // 글리프 상자가 비정상적으로 큰 글꼴(Type3 등)은 줄 높이에 넣지 않는다

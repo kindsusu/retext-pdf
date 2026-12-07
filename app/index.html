@@ -271,6 +271,7 @@
   #downsampleTable,#downsampleFilesTable{width:100%;border-collapse:collapse;font-size:12px;color:var(--fg)}
   #downsampleTable th,#downsampleTable td,#downsampleFilesTable th,#downsampleFilesTable td{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left}
   .pdfImage{cursor:move}
+  .pdfImage.pdfImageBg{pointer-events:none}.pdfImage.pdfImageBg .pdfImageHandle{pointer-events:auto} /* 글자 밑 쪽 전체 스캔: 클릭 통과, 손잡이만 */
   .pdfImageHandle{position:absolute;right:-5px;bottom:-5px;width:11px;height:11px;background:var(--acc);border:1px solid #fff;border-radius:2px;cursor:nwse-resize;z-index:5}
   #jobDialog progress{width:100%;height:10px;accent-color:var(--acc)}
   dialog.panel input[type=text],dialog.panel input[type=password],dialog.panel input[type=number]{background:var(--input);color:var(--fg);border:1px solid var(--line2);border-radius:6px;padding:4px 8px;font:inherit}
@@ -2946,6 +2947,15 @@ function drawOverlay(wrap, i, objs, page) {
     wrap.appendChild(box);
     return { idx: o.idx, box, obj: o };
   });
+  // 그림 상자 쌓임(UM.imageStacking): 그림보다 나중에 그린 글자·가림 조각과 겹치면 그 상자 밑으로, OCR 투명 글자 밑 스캔은 클릭 통과(손잡이만) —
+  // 쪽 전체 스캔이 맨 위에 있어 OCR한 쪽에서 글자 고치기가 어디를 눌러도 그림을 잡았다(2026-12-07 사용자 보고). 도장처럼 글자 위에 그린 그림은 그대로 위
+  const stack = [...lines.map(({ line, box }) => ({ box, parts: line.objs.map((o) => ({ idx: o.idx, bounds: o.bounds || line.bounds, hidden: !!o.hidden })) })),
+    ...masks.map(({ idx, box }) => ({ box, parts: [{ idx, bounds: box._maskObj.bounds, hidden: false }] }))];
+  for (const im of images) {
+    const { before, bg } = UM.imageStacking({ idx: im.idx, bounds: im.obj.bounds }, stack);
+    if (before >= 0) wrap.insertBefore(im.box, stack[before].box);
+    if (bg) im.box.classList.add('pdfImageBg');
+  }
   return Object.assign(lines, { masks, images });
 }
 // 이미지 객체 우하단 손잡이 드래그로 크기 조절. 화면 좌상단을 고정점으로 오른쪽·아래로 늘린다(회전 페이지에서도 "화면상" 좌상단 고정이 직관적이라

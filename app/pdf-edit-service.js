@@ -168,7 +168,7 @@ function mergeTiltCovers(tilts) {
 //   쪽 객체만 고를 수 있어서, 덮개 밑 양식 글자가 파일에 남지 않게. 개인정보·영역 가리기(redactRanges·redactArea)는 양식을 따로 다루므로 false로 부른다
 // lineCovers: false면 글자만 지우고 줄 덮개를 그리지 않는다(펼친 양식 쪽의 영역 가리기 — 원래 쪽의 영역 덮개가 덮는다. 줄 덮개는 영역 밖으로 삐져나온다).
 //   그때 ok는 지운 조각(cut)이 있나로 정한다
-function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lineCovers = true } = {}) {
+function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lineCovers = true, hiddenCovers = true } = {}) {
   const covers = [], tilts = [], skipped = [], rects = [], polys = [];
   let cut = 0;
   const colFor = (b) => (color === 'auto' ? doc.sampleColor(i, b) : (color || [0, 0, 0, 255])); // 'auto' = 그 자리 배경색
@@ -180,7 +180,7 @@ function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lin
   const before = doc.objects(i);
   for (const { idx, from, to } of sorted) {
     const r = doc.redact(i, idx, from, to, undefined, { draw: false });
-    if (r.ok) { cut++; covers.push({ rect: r.rects[0], line: r.line }); continue; }
+    if (r.ok) { cut++; if (hiddenCovers || !before[idx]?.hidden) covers.push({ rect: r.rects[0], line: r.line }); continue; }
     if (r.reason === 'empty' && !String(before[idx]?.text || '').slice(from, to).trim()) continue;
     // 글자 단위로 못 자르는 객체(조각 텍스트 charmap, 회전·기울임 rotated): 객체 전체를 공백으로 지우고 상자를 따로 덮는다
     if (r.reason === 'charmap' || r.reason === 'rotated') {
@@ -199,6 +199,7 @@ function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lin
         const t = doc._setOneRaw(i, j, ' ');
         if (!t?.ok) skipped.push({ idx: j, reason: t?.reason || 'twin' });
       }
+      if (obj?.hidden && !hiddenCovers) continue; // 보이지 않는 글자는 비우기만(영역 덮개가 그 자리를 덮는다)
       if (tilt?.flat) covers.push({ rect: { x0: tilt.u0 - TILT_PAD, x1: tilt.u1 + TILT_PAD, y0: tilt.v0 - TILT_PAD, y1: tilt.v1 + TILT_PAD }, line: { y: tilt.v, em: tilt.em } });
       else if (tilt) tilts.push(tilt);
       else if (obj && obj.bounds) {
@@ -222,7 +223,7 @@ function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lin
   // 회전 줄: 줄마다 돌린 사각형 하나. rects에는 쪽 축 상자(겹치는 주석 지우기·화면 표시용), polys에 꼭짓점
   for (const q of tiltRects) { doc.addPolygon(i, q.pts, colFor(q.bounds)); rects.push(q.bounds); polys.push(q.pts); }
   for (const b of extra) { doc.addRect(i, b, colFor(b)); rects.push(b); }
-  return { ok: rects.length > 0 || (!lineCovers && cut > 0), rects, skipped, cut, ...(polys.length ? { polys } : {}), ...(forms ? { forms: f.forms, unsupported: f.unsupported } : {}) };
+  return { ok: rects.length > 0 || ((!lineCovers || !hiddenCovers) && cut > 0), rects, skipped, cut, ...(polys.length ? { polys } : {}), ...(forms ? { forms: f.forms, unsupported: f.unsupported } : {}) };
 }
 
 // ── v6: 양식 XObject 안 진짜 가리기 ─────────────────────────────────────────
@@ -322,7 +323,7 @@ function normalizeParts(parts) {
 // 양식 배치를 바꿔 넣어도 쪽 객체 번호는 그대로라(replaceForm) 미리 잰 조각(idx)이 맞는다.
 // extraRects: 함께 덮을 사각형(영역 가리기의 영역 전체). forms: false면 양식 안 글자를 건드리지 않는다(영역 가리기가 먼저 다뤘다)
 // 돌려주는 값: { ok, rects, skipped, unmapped(지우지 못한 양식 안 글자 수), annots(지운 주석 수), forms(바꿔 넣은 양식 배치 수), unsupported:[{ reason, count }] }
-function redactRanges(doc, i, ranges, { color, extraRects = [], forms = true, lineCovers = true } = {}) {
+function redactRanges(doc, i, ranges, { color, extraRects = [], forms = true, lineCovers = true, hiddenCovers = true } = {}) {
   const { parts, unmapped, formChars = [] } = ranges.length ? doc.partsForRanges(i, ranges) : { parts: [], unmapped: 0 };
   let left = unmapped;
   const f = { forms: 0, unsupported: [] };
@@ -331,7 +332,7 @@ function redactRanges(doc, i, ranges, { color, extraRects = [], forms = true, li
     f.forms = r.forms; f.unsupported = r.unsupported;
     left = Math.max(0, unmapped - r.done);
   }
-  const r = parts.length || extraRects.length ? maskParts(doc, i, normalizeParts(parts), { color, fallbackRects: extraRects, forms: false, lineCovers }) : { ok: false, rects: [], skipped: [], cut: 0 };
+  const r = parts.length || extraRects.length ? maskParts(doc, i, normalizeParts(parts), { color, fallbackRects: extraRects, forms: false, lineCovers, hiddenCovers }) : { ok: false, rects: [], skipped: [], cut: 0 };
   const annots = r.rects.length ? doc.removeAnnotsIn(i, r.rects) : 0;
   return { ...r, unmapped: left, annots, forms: f.forms, unsupported: f.unsupported };
 }
@@ -351,7 +352,9 @@ function redactArea(doc, i, rect, { color, xf = null } = {}) {
   const paths = doc.removePathsIn(i, box, { xf }) + f.paths; // 양식 안에서 뺀 도형·칠한 그림도 센다
   const images = doc.redactImagesIn(i, box, fill, { xf });
   images.painted += f.images.painted; images.removed += f.images.removed;
-  const r = redactRanges(doc, i, doc.charRangesIn(i, box, { xf }), { color: fill, extraRects: xf ? [] : [box], forms: false, lineCovers: !xf });
+  // hiddenCovers: false — 보이지 않는 글자(OCR 검색용 층)는 지우기만 하고 줄 덮개를 그리지 않는다. 가릴 그림 픽셀은 영역 안에서 이미 칠했고
+  // 영역 덮개가 그 자리를 덮는다. 줄 덮개를 그리면 끌어 감싼 영역 밖(표 칸 테두리·옆 글씨)까지 지워졌다(2026-12-07 사용자 보고: OCR한 스캔 신청서)
+  const r = redactRanges(doc, i, doc.charRangesIn(i, box, { xf }), { color: fill, extraRects: xf ? [] : [box], forms: false, lineCovers: !xf, hiddenCovers: false });
   const unsupported = [];
   for (const u of [...f.unsupported, ...(r.unsupported || [])]) addNote(unsupported, u.reason, u.count);
   const left = typeof doc.areaLeftovers === 'function' ? doc.areaLeftovers(i, box, { xf }) : { shading: 0 };

@@ -219,6 +219,26 @@
     return { scanned: !!kind, kind, chars, imageCover: Math.round(cover * 1000) / 1000, glyphPaths };
   }
 
+  // ---- 쪽 위 그림 상자의 쌓임(화면 drawOverlay) ----
+  // 화면은 글자 줄·가림 상자를 먼저, 그림 상자를 나중에 붙여 그림이 맨 위에 놓인다. 쪽 전체 스캔이 맨 위면 OCR한 쪽에서
+  // 글자 고치기가 어디를 눌러도 그림을 잡았다(2026-12-07 사용자 보고). boxes: 화면 순서대로 [{ parts:[{ idx, bounds, hidden }] }],
+  // img: { idx, bounds } → { before, bg }
+  //   before: 그림보다 나중에 그린(객체 번호가 큰) 조각이 그림과 겹치는 상자 중 화면 순서가 가장 앞인 것의 번호 — 그림 상자를 그 앞(밑)에 둔다.
+  //           없으면 -1(맨 위 그대로 — 글자 위에 찍은 도장 등). 줄 상자 전체가 아니라 조각마다 겹침을 본다(같은 줄 앞 글자 위 도장은 위에 남는다)
+  //   bg: 겹치는 나중 조각에 투명 글자(OCR 검색용 층)가 있다 = 스캔 그림(띠로 쪼갠 스캔 포함) → 클릭을 통과시킨다(빈 곳 클릭은 글자 고르기로).
+  //       보이는 글자 밑 배경 그림(슬라이드·표지)은 그대로 잡힌다
+  function imageStacking(img, boxes) {
+    const b = img && img.bounds, meets = (a) => a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    let before = -1, bg = false;
+    (boxes || []).forEach((bx, k) => {
+      const hit = (bx.parts || []).filter((p) => p.idx > img.idx && meets(p.bounds));
+      if (!hit.length) return;
+      if (before < 0) before = k;
+      if (hit.some((p) => p.hidden)) bg = true;
+    });
+    return { before, bg };
+  }
+
   // ---- v6.1 열 수 있는 파일 종류: PDF · Markdown(.md·.markdown) · 텍스트(.txt) · 그림(PDF로 바꿔 연다) ----
   // 화면(열기·끌어다 놓기·탭 표시)·main.js(실행 인자·열기 대화상자)·server.js(작업 폴더 목록)가 같은 목록을 쓴다
   const DOC_EXT = { pdf: 'pdf', md: 'md', markdown: 'md', txt: 'txt' };
@@ -233,7 +253,7 @@
 
   const api = {
     DOC_EXT, IMAGE_EXT, OPEN_EXT, extOf, fileKind, kindLabel,
-    scanPageInfo,
+    scanPageInfo, imageStacking,
     MAX_TABS, tabOpen, tabClose, tabMove, dropIndex, tabsToClose, tabCycle, dirtyOf,
     choseong, norm, commandScore, searchCommands,
     spreadRows, rowOf, stepPage, visiblePages, fitScale,
