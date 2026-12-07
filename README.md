@@ -36,8 +36,9 @@ Requirements: Windows 10 or 11 (x64), about 400 MB of disk space. No account or 
 - Limits: Find & Replace and spell check are not available in the text and Markdown editor; an animated GIF opens as its first frame.
 - **6.1.1:** OCR is now suggested for two more kinds of PDFs without text — pages split into many image strips, and pages whose text was saved as vector outlines. Before, no banner appeared, so it was unclear why nothing could be selected.
 - **6.1.2:** Fixed redaction on scanned pages after OCR: redacting a recognized line (for example on a scan saved sideways with a page rotation) could turn the whole page white. Editing a recognized word no longer leaves a white band across the page.
+- **6.1.3:** Fixed "Aborted(Assertion failed)" when the app was started by double-clicking (or "Open with") a PDF whose path contains Korean or other non-Latin characters. Every PDF then failed to open until the app was restarted.
 
-Full notes: [v6.1.0 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.0) · [v6.1.1 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.1) · [v6.1.2 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.2).
+Full notes: [v6.1.0 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.0) · [v6.1.1 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.1) · [v6.1.2 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.2) · [v6.1.3 release](https://github.com/kindsusu/retext-pdf/releases/tag/v6.1.3).
 
 ## What's new in 6.0
 
