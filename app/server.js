@@ -942,6 +942,13 @@ const server = http.createServer(async (req, res) => {
       const r = await mutate(entry, i, () => entry.doc.addTextBox(i, { x, y, text, fontId: font, size, color }));
       return json(res, 200, { ...r, ...stacks(entry) });
     }
+    // 홈 [체크]: x·y(누른 자리, 쪽 좌표)를 가운데로 ✔·✓를 찍는다. 이미 찍힌 체크를 누르면 지운다(action: 'added'|'removed'). 실행 취소 한 번
+    if (url.pathname === '/api/pdf/check' && req.method === 'POST') {
+      const { name, i, x, y, glyph, size, color } = await readJson(req);
+      const entry = await getEditableDoc(name);
+      const r = await mutate(entry, i, () => entry.doc.toggleCheck(i, { x, y, glyph, size, color }));
+      return json(res, 200, { ...r, ...stacks(entry) });
+    }
     // P7: 인쇄용 HTML(main.js 'print'가 숨은 창으로 연다). pages=0,2,5 (생략하면 전체). 저장하지 않은 편집까지 그린다
     if (url.pathname === '/api/pdf/print-html' && req.method === 'GET') {
       const name = url.searchParams.get('name');

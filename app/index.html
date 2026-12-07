@@ -243,6 +243,8 @@
   .pdf.toolRedact,.pdf.toolRedact .pdfBox{cursor:crosshair}
   .pdf.toolText,.pdf.toolText .pdfBox{cursor:text}
   .pdf.toolStamp,.pdf.toolStamp .pdfBox{cursor:copy}
+  .pdf.toolCheck,.pdf.toolCheck .pdfBox{cursor:crosshair}
+  #ctxCheckOpts .chkGlyph{min-width:2.2em;font-family:'Segoe UI Symbol','Malgun Gothic',sans-serif}
   .pdfMask{border:1px dashed transparent;cursor:move}.pdfMask:hover{border-color:var(--acc)}
   .pdfMask.editing{background:rgba(255,255,255,.55)}
   .pdfEditor{position:absolute;z-index:6;min-width:340px;max-width:90%;background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:10px;box-shadow:var(--shadow);color:var(--fg);font:13px/1.5 system-ui,'Malgun Gothic',sans-serif;text-align:left}
@@ -696,6 +698,7 @@
     <button type="button" class="tb" id="toolSelect" data-icon="textSelect" data-tool="select" aria-pressed="false" data-tip="글자 선택: 글자를 끌어 골라 복사합니다 — 두 번 클릭 낱말 · 세 번 클릭 줄 · Ctrl+A 쪽 전체 · 오른쪽 클릭 형광펜·가리기"><span class="tl">글자 선택</span></button>
     <button type="button" class="tb" id="toolText" data-icon="toolText" data-tool="text" aria-pressed="false" data-tip="글 상자: 빈 곳에 새 글을 넣습니다"><span class="tl">글 상자</span></button>
     <button type="button" class="tb" id="toolStamp" data-icon="toolStamp" data-tool="stamp" aria-pressed="false" data-tip="도장: 도장·서명 그림을 찍습니다"><span class="tl">도장</span></button>
+    <button type="button" class="tb" id="toolCheck" data-icon="toolCheck" data-tool="check" aria-pressed="false" data-tip="체크: 누른 자리에 ✔ 표시를 찍습니다 — 찍힌 체크를 다시 누르면 지웁니다"><span class="tl">체크</span></button>
     <button type="button" class="tb" id="menuInsertImage" data-icon="insertImage" data-electron data-tip="그림 넣기: 현재 쪽에 PNG·JPEG 그림을 넣습니다"><span class="tl">그림</span></button>
     <button type="button" class="tb" id="rectTool" data-icon="redact" data-tool="redact" aria-pressed="false" data-tip="가리기: 끌어서 감싼 곳의 글자·그림을 지우고 덮습니다"><span class="tl">가리기</span></button>
     <button type="button" class="tb" id="snapTool" data-icon="snapshot" data-tool="snapshot" aria-pressed="false" data-tip="영역 스냅샷: 끌어 감싼 곳을 그림으로 클립보드에 복사합니다(PNG로 저장도)"><span class="tl">스냅샷</span></button>
@@ -819,6 +822,12 @@
       <span id="stampList" class="stampList" role="listbox" aria-label="도장 보관함"></span>
       <button type="button" id="stampAdd">도장 추가…</button>
       <input type="file" id="stampFile" accept="image/png,image/jpeg" hidden>
+    </span>
+    <!-- 체크 옵션: 모양(✔ 굵게·✓ 가늘게)·크기·색. 다음 실행에도 기억한다(retextpdf.check) -->
+    <span id="ctxCheckOpts" hidden>
+      <label>모양 <select id="chkGlyph" class="chkGlyph" title="체크 모양"><option value="✔">✔</option><option value="✓">✓</option></select></label>
+      <label>크기 <input id="chkSize" type="number" min="4" max="72" step="1" value="14" title="체크 크기(pt)"> pt</label>
+      <label>색 <input id="chkColor" type="color" value="#000000" title="체크 색"></label>
     </span>
     <!-- 주석 도구 옵션(P9): 색 견본(노랑·초록·파랑·분홍·빨강)·다른 색 · 불투명도 · 선 굵기 · 화살표 · 펜 [넣기]/[지우기]. 도구마다 따로 기억한다(retextpdf.annot) -->
     <span id="ctxAnnotOpts" hidden>
@@ -5005,7 +5014,7 @@ $('#downsampleRun').onclick = async () => {
 $('#downsampleClose').onclick = () => $('#downsampleDialog').close();
 
 // ---- 도구(서로 배타): 글자 고치기(기본) · 글 상자 · 도장 · 가리기 · (P9) 여러 쪽 가리기 · 주석 여덟 가지 ----
-const TOOL_NAMES = { edit: '글자 고치기', select: '글자 선택', text: '글 상자', stamp: '도장', redact: '가리기', redactArea: '여러 쪽 가리기', crop: '쪽 자르기', link: '링크', snapshot: '영역 스냅샷', ocrRegion: '영역 글자 인식',
+const TOOL_NAMES = { edit: '글자 고치기', select: '글자 선택', text: '글 상자', stamp: '도장', check: '체크', redact: '가리기', redactArea: '여러 쪽 가리기', crop: '쪽 자르기', link: '링크', snapshot: '영역 스냅샷', ocrRegion: '영역 글자 인식',
   highlight: '형광펜', underline: '밑줄', strikeout: '취소선', note: '메모', square: '사각형', circle: '원', line: '선', ink: '펜' };
 // 주석 도구(P9): 글자를 끌어 고르기(markup) · 눌러 메모(note) · 끌어 그리기(shape) · 손으로 그리기(ink)
 const MARKUP_TOOLS = ['highlight', 'underline', 'strikeout'], SHAPE_TOOLS = ['square', 'circle', 'line'];
@@ -5034,6 +5043,8 @@ const HINTS = {
   textTyping: 'Enter로 줄 바꿈 · Ctrl+Enter 또는 바깥을 누르면 넣습니다 · Esc로 취소',
   stamp: '도장을 고른 뒤 찍을 곳을 클릭하세요 · 찍으면 글자 고치기로 돌아갑니다 · Esc로 끝',
   stampEmpty: '도장 그림(PNG·JPEG)을 추가하세요. 투명 PNG면 글자 위에 찍어도 글자가 보입니다.',
+  // 체크는 여러 칸을 잇달아 찍도록 도구를 켜 둔다
+  check: '체크할 곳을 누르세요(누른 자리가 가운데) · 찍힌 체크를 다시 누르면 지웁니다 · 옮기기·크기는 글자 고치기에서 · Esc로 끝',
   // 주석 도구(P9)는 하나 넣어도 그 도구에 머문다(형광펜을 여러 군데 칠하듯). 기존 주석을 누르면 보기·고치기·지우기
   highlight: '칠할 글자를 끌어서 고르세요 · 이미 있는 주석을 누르면 보고 고치거나 지웁니다 · Esc로 끝',
   underline: '밑줄 그을 글자를 끌어서 고르세요 · 이미 있는 주석을 누르면 보고 고치거나 지웁니다 · Esc로 끝',
@@ -5057,7 +5068,7 @@ function setTool(name) {
   tool = name; rectMode = name === 'redact' || name === 'redactArea';
   document.querySelectorAll('#toolbar [data-tool]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tool === name));
   const pdf = $('#pdf');
-  pdf.classList.toggle('toolRedact', rectMode); pdf.classList.toggle('toolText', name === 'text'); pdf.classList.toggle('toolStamp', name === 'stamp');
+  pdf.classList.toggle('toolRedact', rectMode); pdf.classList.toggle('toolText', name === 'text'); pdf.classList.toggle('toolStamp', name === 'stamp'); pdf.classList.toggle('toolCheck', name === 'check');
   pdf.classList.toggle('toolAnnot', isAnnotTool(name)); pdf.classList.toggle('toolMarkup', MARKUP_TOOLS.includes(name));
   pdf.classList.toggle('toolDrag', WD_DRAG_TOOLS.includes(name)); pdf.classList.toggle('toolLink', name === 'link'); // v6 Wave D
   pdf.classList.toggle('toolShape', SHAPE_TOOLS.includes(name)); pdf.classList.toggle('toolNote', name === 'note'); pdf.classList.toggle('toolInk', name === 'ink');
@@ -5087,6 +5098,7 @@ function updateCtxBar() {
   $('#ctxRedactOpts').hidden = !(pdf && !multi.size && (rectMode || selectedObj || selectedMask));
   $('#ctxTextOpts').hidden = !(pdf && tool === 'text');
   $('#ctxStampOpts').hidden = !(pdf && tool === 'stamp');
+  $('#ctxCheckOpts').hidden = !(pdf && tool === 'check');
   $('#ctxAnnotOpts').hidden = !(pdf && isAnnotTool(tool));
   if (pdf && isAnnotTool(tool)) syncAnnotOpts();
   $('#ctxEditOpts').hidden = !(pdf && tool === 'edit' && !multi.size);
@@ -5097,9 +5109,9 @@ function updateCtxBar() {
 const maskColor = () => ($('#maskColor').value === 'auto' ? 'auto' : [0, 0, 0, 255]);
 const hex = (c) => '#' + c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
 $('#maskColor').value = 'black';
-// 글 상자·도장 도구로 쪽을 누르면 PDF 좌표로 바꿔 WP-C 연결 지점에 넘긴다
+// 글 상자·도장·체크 도구로 쪽을 누르면 PDF 좌표로 바꿔 WP-C 연결 지점에 넘긴다
 $('#pdf').addEventListener('mousedown', (e) => {
-  if ((tool !== 'text' && tool !== 'stamp') || e.button !== 0) return;
+  if ((tool !== 'text' && tool !== 'stamp' && tool !== 'check') || e.button !== 0) return;
   const wrap = e.target.closest('.pdfPage'); if (!wrap || e.target.closest('.pdfEditor, .textDraft')) return; // 쓰는 중인 글 상자 안 클릭은 입력칸 몫
   const i = Array.from($('#pdf').children).indexOf(wrap), r = wrap.getBoundingClientRect();
   const b = screenToPdf(pdfPages[i], { left: e.clientX - r.left, top: e.clientY - r.top, width: 0, height: 0 });
@@ -5181,6 +5193,7 @@ const ICONS = {
   toolEdit: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m13.5 8.5 3 3"/><path d="M13 20h7"/>',
   toolText: '<path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M17 4h1.5A1.5 1.5 0 0 1 20 5.5V7M20 17v1.5a1.5 1.5 0 0 1-1.5 1.5H17M7 20H5.5A1.5 1.5 0 0 1 4 18.5V17"/><path d="M8.5 9h7M12 9v7"/>',
   toolStamp: '<path d="M9.5 13v-2.2a3.5 3.5 0 1 1 5 0V13"/><path d="M5 13h14a1 1 0 0 1 1 1v3.5H4V14a1 1 0 0 1 1-1z"/><path d="M6 20.5h12"/>',
+  toolCheck: '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="m7.5 12.3 3.2 3.2 5.8-6.6"/>',
   redact: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6.5 10.5h11v3h-11z" fill="currentColor"/>',
   rotateLeft: '<path d="M3.5 4v5h5"/><path d="M4.7 9A8 8 0 1 1 6 17.4"/>',
   rotateRight: '<path d="M20.5 4v5h-5"/><path d="M19.3 9A8 8 0 1 0 18 17.4"/>',
@@ -5284,6 +5297,7 @@ const SHORTCUTS = [
   { group: '편집', keys: 'Ctrl+C', label: '글자 선택: 고른 글자 복사(Ctrl+A 쪽 전체)' },
   { group: '도구', keys: 'T', label: '글 상자', target: 'toolText' },
   { group: '도구', keys: 'S', label: '도장', target: 'toolStamp' },
+  { group: '도구', keys: 'K', label: '체크 표시', target: 'toolCheck' },
   { group: '도구', keys: 'W', label: '가리기', target: 'rectTool' },
   { group: '도구', keys: 'H', label: '형광펜', target: 'toolHighlight' },
   { group: '도구', keys: 'U', label: '밑줄', target: 'toolUnderline' },
@@ -5347,7 +5361,7 @@ document.addEventListener('keydown', (e) => {
   if (!cur || !cur.endsWith('.pdf')) return;
   if (e.key === 'Escape') { if (tool !== 'edit') setTool('edit'); return; }
   if (mod || e.altKey || e.shiftKey || e.repeat || isTyping(document.activeElement)) return;
-  const next = { KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyW: 'redact' }[e.code] || ANNOT_KEYS[e.code] || (e.code === 'KeyV' ? 'select' : null); // P9: H 형광펜 · U 밑줄 · N 메모 · P 펜 · v6 Wave F: V 글자 선택
+  const next = { KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyK: 'check', KeyW: 'redact' }[e.code] || ANNOT_KEYS[e.code] || (e.code === 'KeyV' ? 'select' : null); // P9: H 형광펜 · U 밑줄 · N 메모 · P 펜 · v6 Wave F: V 글자 선택
   if (next) { e.preventDefault(); setTool(next); }
 });
 
@@ -5560,6 +5574,7 @@ function onToolDeactivate(name) {
 function onToolPageClick(name, i, pt) {
   if (name === 'text') { if (!textDraft) startTextDraft(i, pt); }
   else if (name === 'stamp') placeStamp(i, pt);
+  else if (name === 'check') placeCheck(i, pt);
 }
 
 // ---- 글 상자: 누른 자리에 바로 쓰는 입력칸 → /api/pdf/textbox(x·y = 상자 왼쪽 위). 넣은 뒤에는 보통 줄처럼 고치고 옮긴다 ----
@@ -5742,6 +5757,31 @@ async function placeStamp(i, pt) {
   const hit = boxed.images?.find((im) => im.idx === r.idx);
   if (hit) selectImage(i, hit.obj, $('#pdf').children[i], hit.box);
   flash('도장을 찍었습니다 — 끌어서 옮기고, 오른쪽 아래 손잡이로 크기를 바꿉니다 (Ctrl+S로 저장)', 4000);
+}
+
+// ---- 체크(홈, 단축키 K): 누른 자리를 가운데로 ✔·✓를 찍는다 → /api/pdf/check. 찍힌 체크를 다시 누르면 지운다.
+// 양식 칸을 잇달아 체크하도록 도구는 켜 둔다(Esc·다른 도구로 끝). 찍은 체크는 글자 객체라 글자 고치기로 옮기고 크기·색을 바꾼다 ----
+function loadCheckPrefs() { try { return JSON.parse(localStorage.getItem('retextpdf.check') || '{}') || {}; } catch { return {}; } }
+{
+  const pref = loadCheckPrefs();
+  if (['✔', '✓'].includes(pref.glyph)) $('#chkGlyph').value = pref.glyph;
+  if (pref.size >= 4 && pref.size <= 72) $('#chkSize').value = pref.size;
+  if (/^#[0-9a-f]{6}$/i.test(pref.color || '')) $('#chkColor').value = pref.color;
+}
+for (const id of ['#chkGlyph', '#chkSize', '#chkColor']) $(id).addEventListener('change', () => {
+  try { localStorage.setItem('retextpdf.check', JSON.stringify({ glyph: $('#chkGlyph').value, size: +$('#chkSize').value, color: $('#chkColor').value })); } catch {}
+});
+let checkBusy = false;
+async function placeCheck(i, pt) {
+  if (checkBusy) return;
+  const name = cur, size = Math.min(72, Math.max(4, +$('#chkSize').value || 14));
+  checkBusy = true;
+  let r;
+  try { r = await pdfMutate('/api/pdf/check', { name, i, x: pt.x, y: pt.y, glyph: $('#chkGlyph').value, size, color: $('#chkColor').value }); }
+  catch { return; } finally { checkBusy = false; } // 이유(기호 글꼴 없음 등)는 apiPost가 알렸다
+  if (cur !== name) return;
+  await refreshPage(i);
+  flash(r.action === 'removed' ? '체크를 지웠습니다 (Ctrl+Z로 되돌리기)' : '체크를 찍었습니다 — 다시 누르면 지웁니다 (Ctrl+S로 저장)', 2500);
 }
 // === WP-C 연결 지점 끝 ===
 
@@ -7280,7 +7320,7 @@ $('#setPop').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.st
 const CMD_ALIASES = {
   openBtn: ['파일 열기', 'open', '그림 열기', '사진 열기', '이미지 열기', '이미지를 pdf로', 'jpg를 pdf로', '텍스트 열기'], save: ['저장하기', 'save'], saveAs: ['사본 저장', 'save as'], printBtn: ['프린트', 'print'],
   undoBtn: ['되돌리기', 'undo'], redoBtn: ['redo'], toolEdit: ['편집', '텍스트 편집', '글 고치기', 'edit'], toolText: ['텍스트 추가', '글 넣기', '텍스트 상자'],
-  toolStamp: ['서명', '사인', '스탬프', '인감'], menuInsertImage: ['이미지 넣기', '사진 넣기', '그림 넣기'], rectTool: ['검게 칠하기', '지우고 덮기', 'redact'],
+  toolStamp: ['서명', '사인', '스탬프', '인감'], toolCheck: ['체크 표시', '체크박스', '확인 표시', '브이 표시', 'check'], menuInsertImage: ['이미지 넣기', '사진 넣기', '그림 넣기'], rectTool: ['검게 칠하기', '지우고 덮기', 'redact'],
   searchToggle: ['검색', 'find'], replaceBtn: ['치환', 'replace'], helpBtn: ['단축키', '도움'],
   toolHighlight: ['하이라이트', '강조'], toolUnderline: ['언더라인'], toolStrike: ['줄 긋기'], toolNote: ['주석', '코멘트', '댓글', '노트'],
   toolSquare: ['네모', '상자'], toolCircle: ['동그라미', '타원'], toolLine: ['화살표', '직선'], toolInk: ['그리기', '손글씨'],

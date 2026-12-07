@@ -45,6 +45,8 @@ const FALLBACK_FONTS = [
   'C:\\Windows\\Fonts\\NotoSansKR-Regular.ttf',
   '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
 ];
+// 홈 [체크]가 찍는 기호(첫째가 기본). 이 기호 하나뿐인 글자 객체를 체크로 보고, 다시 누르면 지운다(toggleCheck)
+const CHECK_GLYPHS = ['✔', '✓'];
 
 // ── 폴백 폰트 서브셋 ───────────────────────────────────────────────────────
 // 맑은 고딕 전체(7.5MB)를 FPDFText_LoadFont에 넘기면 PDFium이 서브셋 없이 그대로 임베드한다.
@@ -2762,6 +2764,30 @@ function openWith(P, buffer, password) {
         });
         regen(p);
         return { ok: true, idx: idxs[0], idxs, group: gid, ...(entry ? { fontId: entry.id, fontLabel: entry.label } : {}) };
+      });
+    },
+
+    // ── 체크 표시(홈 [체크], 2026-12-07 사용자 요청) ─────────────────────────
+    // { x, y: 누른 자리(쪽 좌표) — 체크 잉크 상자의 가운데가 여기 온다, glyph '✔'|'✓', size(기본 14pt), color '#rrggbb' }
+    // 이미 찍힌 체크(그 기호 하나뿐인 보이는 글자 객체)를 누르면 지운다 — 체크 칸을 다시 누르면 풀리듯이. { action: 'added'|'removed', idx }
+    // 맑은 고딕에는 ✔·✓가 없어 기호 글꼴(Segoe UI Symbol, 없으면 그 기호가 있는 아무 설치 글꼴)로 쓴다.
+    // 넣은 체크는 보통 글 상자와 같은 글자 객체라 글자 고치기로 옮기고 크기·색을 바꾸고, 복사하면 ✔ 글자가 나온다
+    toggleCheck(i, opts = {}) {
+      const x = Number(opts.x), y = Number(opts.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw bad('체크 위치가 잘못됐습니다.');
+      const pad = 1.5, hit = api.objects(i).filter((o) => o && o.type === 'text' && !o.hidden && !o.mask && CHECK_GLYPHS.includes((o.text || '').trim()) && o.bounds
+        && x >= o.bounds.x0 - pad && x <= o.bounds.x1 + pad && y >= o.bounds.y0 - pad && y <= o.bounds.y1 + pad).pop(); // 겹치면 맨 위(나중에 넣은) 것
+      if (hit) { const r = api.removeObject(i, hit.idx); return { ok: r.ok, action: 'removed', idx: hit.idx }; }
+      const glyph = CHECK_GLYPHS.includes(opts.glyph) ? opts.glyph : CHECK_GLYPHS[0];
+      const fonts = fontRegistry.list(glyph).filter((f) => f.supported);
+      const font = fonts.find((f) => f.family === 'Segoe UI Symbol' && !/bold|italic/i.test(f.style || '')) || fonts[0];
+      if (!font) throw bad(`이 PC에 체크 기호(${glyph})를 그릴 글꼴이 없습니다.`);
+      return api.batch(() => {
+        const r = api.addTextBox(i, { x, y, text: glyph, fontId: font.id, size: opts.size == null ? 14 : opts.size, color: opts.color });
+        const p = page(i), o = P.FPDFPage_GetObject(p, r.idx), b = boundsOf(o);
+        P.FPDFPageObj_Transform(o, 1, 0, 0, 1, x - (b.x0 + b.x1) / 2, y - (b.y0 + b.y1) / 2);
+        regen(p);
+        return { ok: true, action: 'added', idx: r.idx, idxs: [r.idx], glyph, fontLabel: font.label };
       });
     },
 

@@ -313,7 +313,7 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.1.4) 단언 통과');
   assert.match(script, /const HINTS = \{[\s\S]*?edit: '고칠 줄을 클릭하세요\. 여러 줄은 Shift\+클릭'[\s\S]*?redact: '가릴 곳을 끌어서 감싸세요/, '상황줄 사용법 문구는 HINTS 한 곳에 있다');
   assert.match(script, /function setTool\(name\)/, '도구는 setTool 하나로 바꾼다(서로 배타)');
   assert.match(html, /data-tool="edit" aria-pressed="true"/, '도구 버튼은 aria-pressed로 켜짐을 알린다');
-  assert.match(script, /\{ KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyW: 'redact' \}\[e\.code\]/, '도구 단축키 E·T·S·W(한글 입력 상태에서도 e.code로)');
+  assert.match(script, /\{ KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyK: 'check', KeyW: 'redact' \}\[e\.code\]/, '도구 단축키 E·T·S·K·W(한글 입력 상태에서도 e.code로)');
   assert.match(script, /if \(e\.key === 'Escape'\) \{ if \(tool !== 'edit'\) setTool\('edit'\)/, 'Esc는 글자 고치기로 돌아간다');
   assert.match(script, /const isTyping = \(el\) => !!el && \(el\.isContentEditable \|\| \/\^\(INPUT\|TEXTAREA\|SELECT\)\$\/\.test\(el\.tagName\)\)/, '입력 중에는 한 글자 단축키를 무시한다');
 
@@ -704,7 +704,7 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.1.4) 단언 통과');
   assert.match(html, /data-tab="annot" data-modes="pdf"/, '왼쪽 「주석」 탭은 PDF일 때만');
   assert.match(html, /<span id="ctxAnnotOpts" hidden>/, '주석 옵션은 상황줄에');
   assert.match(scriptLF, /'retextpdf\.wmPresets'/, '워터마크 자주 쓰는 설정을 기억한다');
-  assert.match(scriptLF, /\{ KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyW: 'redact' \}\[e\.code\] \|\| ANNOT_KEYS\[e\.code\]/, '주석 단축키(H·U·N·P)');
+  assert.match(scriptLF, /\{ KeyE: 'edit', KeyT: 'text', KeyS: 'stamp', KeyK: 'check', KeyW: 'redact' \}\[e\.code\] \|\| ANNOT_KEYS\[e\.code\]/, '주석 단축키(H·U·N·P)');
 
   // D. 쪽 목록 끌어 옮기기: HTML5 draggable 대신 마우스 이벤트(4px 문턱·꼬리표·표시선·저절로 스크롤·Esc 취소). HTML5 drop은 바깥 PDF 파일 끼워 넣기에만
   assert.doesNotMatch(scriptLF, /item\.draggable = true/, '쪽 축소본은 draggable이 아니다');
@@ -1457,4 +1457,26 @@ function fnBodyOf(src, sig) { const k = src.indexOf(sig); assert.ok(k >= 0, `${s
   assert.match(ov, /wrap\.insertBefore\(im\.box, stack\[before\]\.box\)/, '그림 상자를 겹치는 첫 상자 앞(밑)으로');
   assert.match(html, /\.pdfImage\.pdfImageBg\{pointer-events:none\}\.pdfImage\.pdfImageBg \.pdfImageHandle\{pointer-events:auto\}/, '클릭 통과 그림도 손잡이는 잡힌다');
   console.log('OK — 그림 상자 쌓임(스캔 밑·도장 위·띠 스캔·배경 선택·클릭 통과) 단언 통과');
+}
+// ── 홈 [체크] 도구(2026-12-07 사용자 요청): 누른 자리에 ✔·✓, 다시 누르면 지움, 도구는 켜 둔다 ─────────────
+{
+  const s = script.replace(/\r\n/g, '\n');
+  const home = html.slice(html.indexOf('id="rpanel-home"'), html.indexOf('id="rpanel-annot"'));
+  assert.match(home, /id="toolCheck" data-icon="toolCheck" data-tool="check" aria-pressed="false" data-tip="체크: [^"]+"><span class="tl">체크<\/span>/, '홈 도구 묶음에 [체크]');
+  assert.match(s, /\n  toolCheck: '</, '체크 아이콘');
+  assert.match(s, /const TOOL_NAMES = \{[^}]*check: '체크'/, 'TOOL_NAMES.check');
+  assert.match(s, /\n  check: '[^']+Esc로 끝'/, 'HINTS.check');
+  assert.match(html, /<span id="ctxCheckOpts" hidden>[\s\S]*id="chkGlyph"[\s\S]*id="chkSize"[\s\S]*id="chkColor"/, '상황줄 체크 옵션(모양·크기·색)');
+  assert.match(fnBodyOf(s, 'function updateCtxBar('), /\$\('#ctxCheckOpts'\)\.hidden = !\(pdf && tool === 'check'\);/);
+  assert.match(fnBodyOf(s, 'function setTool('), /pdf\.classList\.toggle\('toolCheck', name === 'check'\)/);
+  assert.match(fnBodyOf(s, 'function onToolPageClick('), /else if \(name === 'check'\) placeCheck\(i, pt\);/);
+  assert.match(s, /if \(\(tool !== 'text' && tool !== 'stamp' && tool !== 'check'\) \|\| e\.button !== 0\) return;/, '체크 도구도 쪽 클릭을 받는다');
+  const pc = fnBodyOf(s, 'async function placeCheck(');
+  assert.match(pc, /pdfMutate\('\/api\/pdf\/check', \{ name, i, x: pt\.x, y: pt\.y, glyph: \$\('#chkGlyph'\)\.value, size, color: \$\('#chkColor'\)\.value \}\)/);
+  assert.doesNotMatch(pc, /setTool\(/, '양식 칸을 잇달아 체크하도록 도구를 켜 둔다');
+  assert.match(s, /KeyK: 'check'/, '단축키 K');
+  assert.match(s, /\{ group: '도구', keys: 'K', label: '체크 표시', target: 'toolCheck' \}/);
+  assert.match(s, /toolCheck: \['체크 표시'/, '명령 검색 별칭');
+  assert.match(serverSource, /url\.pathname === '\/api\/pdf\/check' && req\.method === 'POST'[\s\S]{0,300}entry\.doc\.toggleCheck\(i, \{ x, y, glyph, size, color \}\)/, '서버 길');
+  console.log('OK — 홈 [체크] 도구(버튼·상황줄·단축키·서버 길) 단언 통과');
 }

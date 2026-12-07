@@ -1112,6 +1112,34 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     console.log('글상자 OK');
   }
 
+  // --- 체크 표시(홈 [체크]): 기호 글꼴로 ✔·✓, 누른 자리가 가운데, 다시 누르면 지움, 회전 쪽도 똑바로, 저장 뒤에도 글자 ---
+  if (process.platform === 'win32') {
+    const d = await open(buildPdf({ pages: [{ w: 400, h: 400, content: ' ' }, { w: 400, h: 600, content: ' ', extra: '/Rotate 90' }] }));
+    const center = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+    const a = d.toggleCheck(0, { x: 120, y: 200 });
+    assert.ok(a.ok && a.action === 'added' && a.glyph === '✔', JSON.stringify(a));
+    const ao = d.objects(0)[a.idx];
+    assert.strictEqual(ao.text, '✔');
+    assert.ok(center(ao.bounds).every((v, k) => Math.abs(v - [120, 200][k]) < 0.5), `체크 가운데 ${JSON.stringify(ao.bounds)}`);
+    assert.ok(Math.abs(ao.size - 14) < 0.01, '기본 14pt');
+    const b = d.toggleCheck(0, { x: 250, y: 200, glyph: '✓', size: 20, color: '#0000ff' });
+    const bo = d.objects(0)[b.idx];
+    assert.deepStrictEqual([bo.text, bo.color], ['✓', [0, 0, 255, 255]]);
+    assert.strictEqual(d.toggleCheck(0, { x: 120.5, y: 199 }).action, 'removed', '찍힌 체크를 누르면 지운다');
+    assert.deepStrictEqual(d.objects(0).filter((o) => o.type === 'text').map((o) => o.text), ['✓']);
+    assert.strictEqual(d.toggleCheck(0, { x: 120, y: 200 }).action, 'added', '지운 자리를 다시 누르면 다시 찍는다');
+    const r = d.toggleCheck(1, { x: 100, y: 300 });
+    const ink = inkBox(d, 1);
+    // inkBox는 보이는 쪽(시계 방향 90° 돌린 600×400, 왼쪽 위 원점) 픽셀 — 쪽 좌표 (100, 300)은 보이는 (300, 100)
+    assert.ok(center(ink).every((v, k) => Math.abs(v - [300, 100][k]) < 1.5), `회전 쪽 체크 가운데 ${JSON.stringify(ink)}`);
+    assert.throws(() => d.toggleCheck(0, { x: 'a', y: 0 }), /체크 위치/);
+    const d2 = await open(d.save()); d.close();
+    assert.deepStrictEqual(d2.objects(0).filter((o) => o.type === 'text').map((o) => o.text).sort(), ['✓', '✔']);
+    assert.strictEqual(d2.objects(1)[r.idx].text, '✔');
+    d2.close();
+    console.log('체크 표시 OK');
+  }
+
   // --- 투명 PNG(도장): 알파가 남아 밑 글자·색이 비친다 ---
   {
     const d = await open(buildPdf({ pages: [{ content: '1 0 0 rg 0 0 400 400 re f' }] })); // 빨간 바탕

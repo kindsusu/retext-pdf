@@ -516,6 +516,22 @@ const { server, pdfDocs, jobs, startJob, progress, endJob, jobView, snapshot, st
         assert.strictEqual(ed.body.ok, true, JSON.stringify(ed.body));
         assert.ok(E().doc.objects(1).some((o) => o.text === '고친 글상자'), '편집 반영');
         assert.strictEqual((await post('/api/pdf/textbox', { name: doc5, i: 1, x: 0, y: 0, text: '' })).status, 500);
+
+        // 체크(홈 [체크]): 누른 자리가 가운데 · 같은 자리를 다시 누르면 지운다 · 각각 실행 취소 한 번
+        const checks = () => E().doc.objects(1).filter((o) => o.type === 'text' && o.text === '✔');
+        r = await post('/api/pdf/check', { name: doc5, i: 1, x: 200, y: 150, size: 14, color: '#cc0000' });
+        assert.ok(r.body.ok && r.body.action === 'added', JSON.stringify(r.body));
+        const ck = checks()[0], cb = ck.bounds;
+        assert.ok(Math.abs((cb.x0 + cb.x1) / 2 - 200) < 0.5 && Math.abs((cb.y0 + cb.y1) / 2 - 150) < 0.5, `체크 가운데 ${JSON.stringify(cb)}`);
+        assert.deepStrictEqual(ck.color, [0xcc, 0, 0, 255]);
+        r = await post('/api/pdf/check', { name: doc5, i: 1, x: cb.x0 + 1, y: cb.y1 - 1 });
+        assert.strictEqual(r.body.action, 'removed', JSON.stringify(r.body));
+        assert.strictEqual(checks().length, 0, '다시 누르면 지운다');
+        await post('/api/pdf/undo', { name: doc5 });
+        assert.strictEqual(checks().length, 1, '지우기 실행 취소 한 번');
+        await post('/api/pdf/undo', { name: doc5 });
+        assert.strictEqual(checks().length, 0, '찍기 실행 취소 한 번');
+        assert.strictEqual((await post('/api/pdf/check', { name: doc5, i: 1, x: 'a', y: 0 })).status, 400);
       }
 
       // 도장 보관함: PNG/JPEG만 · 같은 이미지는 하나 · 이름 바꾸기 · 지우기 · 40개 상한
