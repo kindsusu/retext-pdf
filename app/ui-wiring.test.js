@@ -246,8 +246,8 @@ console.log('OK — 2단계(조각별 편집·문단 선택·15d 부분) 단언 
 
 // 2026-10-03: 앱 이름 Retext PDF(4.0.0). 보이는 이름과 내부 식별자를 모두 새 이름으로 통일했다(기존 사용자 없음 — 호환 코드 없음).
 // Store identityName만 Partner Center가 정한 옛 이름 기반 값이라 그대로 둔다
-assert.strictEqual(pkg.version, '6.2.0', '버전은 6.2.0이다');
-assert.strictEqual(require('../package-lock.json').version, '6.2.0', 'package-lock.json 버전도 6.2.0이다');
+assert.strictEqual(pkg.version, '6.3.0', '버전은 6.3.0이다');
+assert.strictEqual(require('../package-lock.json').version, '6.3.0', 'package-lock.json 버전도 6.3.0이다');
 assert.strictEqual(pkg.productName, 'Retext PDF', 'package.json productName은 Retext PDF다');
 assert.strictEqual(pkg.build.productName, 'Retext PDF', 'build.productName은 Retext PDF다');
 assert.strictEqual(pkg.build.appx.displayName, 'Retext PDF', 'Store 표시 이름은 Retext PDF다');
@@ -274,7 +274,7 @@ assert.match(html, /<title>Retext PDF<\/title>/, 'index.html 제목은 Retext PD
 assert.match(html, /<span id="ver">Retext PDF<\/span>/, '상태줄 오른쪽 끝 브랜드는 Retext PDF다(머리줄은 없앴다)');
 assert.match(html, /\$\('#ver'\)\.textContent = `Retext PDF v\$\{appVersion\}`/, '버전을 받으면 상태줄에 Retext PDF vX.Y.Z로 쓴다');
 assert.match(mainSource, /title: `Retext PDF v\$\{/, '창 제목은 Retext PDF vX.Y.Z다');
-console.log('OK — 앱 이름 변경(Retext PDF 6.2.0) 단언 통과');
+console.log('OK — 앱 이름 변경(Retext PDF 6.3.0) 단언 통과');
 
 // 4.0.1: 앱에 동봉해 첫 실행에 복사하는 샘플은 가상 안내문(독서모임_안내.md/.pdf) 두 개뿐이다.
 // sample.pdf(AI 기능 시절 시험 문서)·회의록_초안.*(회사 회의록처럼 보임)은 테스트 픽스처로 저장소에만 남는다
@@ -646,7 +646,7 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.2.0) 단언 통과');
   assert.ok(fn.includes(".closest('.pdfEditor, .pdfBox, .searchHit, .textDraft')"), '패널 안·다른 상자 클릭은 제외');
   assert.ok(fn.includes("$('#pdf').contains(e.target)"), '문서 영역 밖(도구줄·대화상자) 클릭은 제외');
   // 비교 대상은 편집 창에 보여 준 글(shown — 소프트 하이픈을 뺀 줄 글)
-  assert.ok(/panel\.onOutside = \(\) => \(ta\.value !== selectedObj\?\.shown \? commit\(\) : close\(\)\)/.test(html), '줄 고치기: 고쳤으면 적용, 아니면 닫기');
+  assert.ok(/panel\.onOutside = \(\) => \(ta\.value !== selectedObj\?\.shown \? commit\(canCorrect\) : close\(\)\)/.test(html), '줄 고치기: 고쳤으면 적용, 아니면 닫기');
   console.log('OK — 패널 밖 클릭으로 닫기 단언 통과');
 }
 
@@ -1324,13 +1324,17 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.2.0) 단언 통과');
   assert.match(html, /class="rangePick" id="ocrRange"/);
   assert.match(html, /name="ocrMode" value="search" checked><b>검색 가능한 텍스트<\/b>/); assert.match(html, /name="ocrMode" value="edit"><b>편집 가능한 텍스트<\/b>/);
   assert.match(html, /id="ocrEditNote" hidden>⚠ 편집 가능한 텍스트는[^<]*바뀔 수 있습니다/, '편집 가능한 텍스트는 모양이 바뀔 수 있다고 알린다');
-  assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /runJob\('글자 인식\(OCR\)', \(jobId\) => pdfMutate\('\/api\/pdf\/ocr', \{ name, pages: range\.idxs\.map\(\(k\) => k \+ 1\)\.join\(','\), langs, mode, skipText, jobId \}/);
+  assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /runJob\('글자 인식\(OCR\)', \(jobId\) => pdfMutate\('\/api\/pdf\/ocr', \{ name, pages: range\.idxs\.map\(\(k\) => k \+ 1\)\.join\(','\), langs, mode, skipText, layout, jobId \}/);
   assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /afterDocChange\(name, /, '끝나면 다시 그리고 실행 취소 토스트');
+  assert.match(s, /ocrWords: true/, 'OCR 편집 상자는 낱말 단위');
+  assert.match(s, /correct\.onclick = \(\) => commit\(true\)/);
+  assert.ok(s.includes("pdfMutate('/api/pdf/ocr-correct'") && serverSource.includes("'/api/pdf/ocr-correct'"));
+  assert.match(s, /UM\.correctedOcrLines\(p\.r\.lines, \$\('#ocrPopText'\)\.value\)/);
   // E. 영역 인식 창: [복사] · [이 자리에 글자 넣기] 검색용·보이게 · Esc
   for (const id of ['ocrPopCopy', 'ocrPopSearch', 'ocrPopEdit', 'ocrPopClose']) assert.match(html, new RegExp(`<button id="${id}"`), `#${id}`);
   assert.match(html, /<span class="hint2">이 자리에 글자 넣기:<\/span>/);
   assert.match(fnBodyOf(s, 'async function ocrRegionRun('), /apiPost\('\/api\/pdf\/ocr-region', \{ name, i, rect, langs \}/);
-  assert.match(fnBodyOf(s, 'async function ocrPopApply('), /pdfMutate\('\/api\/pdf\/ocr-apply', \{ name: p\.name, i: p\.i, lines: p\.r\.lines, mode, rect: p\.rect \}/);
+  assert.match(fnBodyOf(s, 'async function ocrPopApply('), /pdfMutate\('\/api\/pdf\/ocr-apply', \{ name: p\.name, i: p\.i, lines, mode, rect: p\.rect \}/);
   assert.match(s, /\$\('#ocrPopSearch'\)\.onclick = \(\) => ocrPopApply\('search'\);/); assert.match(s, /\$\('#ocrPopEdit'\)\.onclick = \(\) => ocrPopApply\('edit'\);/);
   // F. 일괄 처리: OCR(검색 가능)
   assert.ok(html.includes('<option value="ocr">OCR(검색 가능)</option>') && html.includes('<div data-act="ocr">'), '일괄 처리 동작 ocr');

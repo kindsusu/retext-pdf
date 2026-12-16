@@ -313,6 +313,9 @@ function decideJoin(row, a, b, gap, nonText, box) {
   const ga = geomOf(a), gb = geomOf(b), em = gap.em;
   const g = gap.g, ws = gap.ws, st = row.stream, flat = Math.abs(ga.theta) <= ANGLE_EPS_DEG;
   const sameFont = baseName(a.font) === baseName(b.font) && (!a.fontId || !b.fontId || a.fontId === b.fontId);
+  // A raster rule isn't a PDF path. Keep the OCR strip boundary for
+  // selection/copy, even when neighbouring cells share one baseline.
+  if ((a.ocr || b.ocr) && (!a.ocrLine || a.ocrLine !== b.ocrLine)) return { join: false, reason: 'field' };
   const sameHidden = !!a.hidden === !!b.hidden;
   const sameColor = [0, 1, 2].every((k) => Math.abs((a.color?.[k] ?? 0) - (b.color?.[k] ?? 0)) <= COLOR_TOL); // 알파 제외
   const smallCaps = sameFont && !ws && g <= SMALLCAPS_ADJ_EM && Math.min(ga.size, gb.size) >= SMALLCAPS_MIN_RATIO * Math.max(ga.size, gb.size);
@@ -541,8 +544,12 @@ function groupParagraphs(boxes) {
 function groupLines(objs, opts = {}) {
   const texts = objs.filter((o) => o.type === 'text' && o.bounds);
   const nonText = objs.filter((o) => o.type !== 'text' && o.bounds); // 세로 괘선·가림 상자 판정용
-  const grouped = new Map(), ungrouped = [];
+  const grouped = new Map(), ungrouped = [], singles = [];
   for (const o of texts) {
+    if (opts.ocrWords && o.ocr && !o.group) {
+      if ((o.text || '').trim()) singles.push({ objs: [o], seps: [], text: o.text.trimEnd(), group: null, size: o.size, font: o.font, bounds: o.bounds });
+      continue;
+    }
     if (o.group) { if (!grouped.has(o.group)) grouped.set(o.group, []); grouped.get(o.group).push(o); }
     else ungrouped.push(...splitParts(o)); // 객체 안 큰 점프(15d)는 부분으로 나눠 판정한다
   }
@@ -575,6 +582,9 @@ function groupLines(objs, opts = {}) {
         group: null, size: u.boxes[0].size, font: u.boxes[0].font, bounds: u.bounds, line, runs });
     } else for (const b of u.boxes) out.push({ ...b, line });
   });
+  // Edit overlays are in content order. Avoid running the column-order
+  // algorithm on hundreds of independent word boxes.
+  for (const b of singles) out.push({ ...b, line: out.length });
   return out;
 }
 

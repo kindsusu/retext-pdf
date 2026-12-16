@@ -11,7 +11,7 @@ function shiftResult(result, x) {
   if (result.lineIdxs) result.lineIdxs = result.lineIdxs.map((n) => shiftAbove(n, x));
 }
 
-function applyEdits(doc, i, edits, { primary, fit, remove = [], align } = {}) {
+function applyEdits(doc, i, edits, { primary, fit, remove = [], align, ocrOnly = false } = {}) {
   if (!Array.isArray(edits) || !edits.length) throw new Error('편집할 텍스트가 없습니다.');
   const objects = doc.objects(i);
   const seen = new Set();
@@ -39,6 +39,7 @@ function applyEdits(doc, i, edits, { primary, fit, remove = [], align } = {}) {
     const operation = operations[k];
     const { idx } = operation;
     const result = operation.kind === 'remove' ? doc.removeObject(i, idx)
+      : ocrOnly ? doc.correctOcr(i, idx, operation.text)
       : fit && operation.isPrimary ? doc.fitText(i, idx, operation.text, fit.maxWidth, fit.mode)
         : doc.setText(i, idx, operation.text);
     if (!result?.ok) throw new Error(result?.reason || '텍스트를 수정하지 못했습니다.');

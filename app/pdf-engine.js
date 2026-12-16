@@ -811,13 +811,92 @@ function openWith(P, buffer, password) {
     return removed;
   };
   // v6 Wave E2: OCR로 넣은 객체 표시(RetextPdfOcr, m = search 보이지 않는 낱말 · edit 보이는 줄 · cover 배경 사각형). 다시 인식하면 이 표시로 옛것을 뺀다
-  const tagOcr = (o, m) => { const mk = P.FPDFPageObj_AddMark(o, MARK_OCR); if (mk) P.FPDFPageObjMark_SetStringParam(doc, o, mk, 'm', m); };
+  // Keep the physical ink rectangle in the object's writing axes. Its offsets
+  // are relative to the baseline so moving the object also moves the target.
+  const tagOcr = (o, m, frame, line = '', confidence) => {
+    const mk = P.FPDFPageObj_AddMark(o, MARK_OCR);
+    if (!mk) return;
+    const put = (k, v) => P.FPDFPageObjMark_SetStringParam(doc, o, mk, k, v);
+    put('m', m);
+    if (frame) put('frame', frame.map((n) => n.toFixed(4)).join(','));
+    if (line) put('line', line);
+    if (Number.isFinite(confidence)) put('conf', String(Math.round(confidence)));
+  };
+  const ocrFrame = (o, mk) => {
+    const m = matOf(o), b = boundsOf(o);
+    if (!m) return null;
+    const len = Math.hypot(m[0], m[1]);
+    if (!len) return null;
+    const ux = m[0] / len, uy = m[1] / len, vx = -uy, vy = ux;
+    const frame = (markParam(mk, 'frame') || '').split(',').map(Number);
+    let x, y, w, h;
+    if (frame.length === 4 && frame.every(Number.isFinite)) {
+      const [a, c] = frame;
+      x = m[4] + ux * a + vx * c; y = m[5] + uy * a + vy * c;
+      w = frame[2]; h = frame[3];
+    } else {
+      // Older OCR layers have no saved frame. Project the old bounds onto
+      // the dominant axis instead of mistaking the height for the width.
+      const vertical = Math.abs(uy) > Math.abs(ux);
+      w = vertical ? b.y1 - b.y0 : b.x1 - b.x0;
+      h = vertical ? b.x1 - b.x0 : b.y1 - b.y0;
+      x = (b.x0 + b.x1 - w * ux - h * vx) / 2;
+      y = (b.y0 + b.y1 - w * uy - h * vy) / 2;
+    }
+    if (!(w > 0 && h > 0 && h < 2000 && w < 100000)) return null;
+    const point = (a, c) => [x + ux * a + vx * c, y + uy * a + vy * c];
+    const corners = (pad) => [point(-pad, -pad), point(w + pad, -pad), point(w + pad, h + pad), point(-pad, h + pad)];
+    return { ux, uy, vx, vy, w, h, point, corners };
+  };
+  // OCR edits never consume adjacent objects or wrap into the next cell.
+  const editOcr = (i, idx, old, mk, text, onlyText = false) => {
+    const p = page(i), f = ocrFrame(old, mk);
+    if (!f || /[\r\n]/.test(text)) return { ok: false, reason: 'OCR 글자는 한 줄씩 고쳐 주세요.' };
+    const { ux, uy, vx, vy, w, h } = f;
+    const reveal = !onlyText && [3, 7].includes(P.FPDFTextObj_GetTextRenderMode(old));
+    const value = text.trim() || ' ', entry = selectedFont || chosenFont(old);
+    const item = api.objects(i)[idx];
+    const tail = onlyText && /\s$/.test(item.text) ? ' ' : '';
+    const font = entry ? customFont(entry, value + tail) : fallbackFont(false, value + tail);
+    if (!font || !canRender(font, value, 10)) return { ok: false, reason: noGlyphReason(font, value, 10) };
+    const ink = reveal ? api.sampleInk(i, item.bounds) : item.color;
+    const bg = reveal ? api.sampleColor(i, item.bounds) : null;
+    const probe = makeText(font, 10, value, null, ink);
+    const b = boundsOf(probe);
+    P.FPDFPageObj_Destroy(probe);
+    const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const sy = Math.min(h / (bh || 10), entry?.size ? entry.size / 10 : 40);
+    const sx = Math.min(w / (bw || 10), sy * (onlyText ? 5 : 1.12));
+    if (value.trim() && (!(sx > 0 && sy > 0) || sx < sy * (onlyText ? 0.1 : 0.43))) {
+      return { ok: false, reason: '원래 칸에 넣으면 글자가 너무 좁아집니다. 내용을 줄이거나 영역 인식으로 더 넓게 선택하세요.' };
+    }
+    const a = -b.x0 * sx, c = (h - bh * sy) / 2 - b.y0 * sy;
+    const size = sy * 10, ratio = sx / sy;
+    const neo = makeText(font, size, value + tail, [ux * ratio, uy * ratio, vx, vy, ...f.point(a, c)], ink);
+    if (entry) tagFont(neo, entry);
+    if (onlyText) P.FPDFTextObj_SetTextRenderMode(neo, 3);
+    tagOcr(neo, onlyText ? 'search' : 'fixed', [-a, -c, w, h], markParam(mk, 'line'));
+    if (reveal) {
+      if (api.addPolygon(i, f.corners(Math.min(0.48, h * 0.06)), bg).idx < 0) {
+        P.FPDFPageObj_Destroy(neo);
+        return { ok: false, reason: 'OCR 배경을 그리지 못했습니다.' };
+      }
+      P.FPDFPage_InsertObject(p, neo);
+    } else if (!P.FPDFPage_InsertObjectAtIndex(p, neo, idx)) {
+      P.FPDFPageObj_Destroy(neo);
+      return { ok: false, reason: 'OCR 위치를 복원하지 못했습니다.' };
+    }
+    P.FPDFPage_RemoveObject(p, old); P.FPDFPageObj_Destroy(old);
+    regen(p);
+    return { ok: true, idx: reveal ? P.FPDFPage_CountObjects(p) - 1 : idx, revealed: reveal, ink };
+  };
   const removeOcrIn = (i, area) => {
     const p = page(i);
     let removed = 0;
     for (let idx = P.FPDFPage_CountObjects(p) - 1; idx >= 0; idx--) {
       const o = P.FPDFPage_GetObject(p, idx);
-      if (!o || !findMark(o, MARK_OCR)) continue;
+      const mk = o && findMark(o, MARK_OCR);
+      if (!mk || markParam(mk, 'm') === 'fixed') continue;
       if (area) { const b = boundsOf(o), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; if (!(cx >= area.x0 && cx <= area.x1 && cy >= area.y0 && cy <= area.y1)) continue; }
       if (P.FPDFPage_RemoveObject(p, o)) { P.FPDFPageObj_Destroy(o); removed++; }
     }
@@ -1544,7 +1623,7 @@ function openWith(P, buffer, password) {
         const index = r.idx ?? idx, neo = P.FPDFPage_GetObject(page(i), index);
         const after = api.objects(i)[index], width = after.bounds.x1 - after.bounds.x0;
         const maxWidth = lineWidth > 0 ? lineWidth : before.bounds.x1 - before.bounds.x0;
-        if (fit && width > maxWidth && maxWidth > 0) {
+        if (!before.ocr && fit && width > maxWidth && maxWidth > 0) {
           const factor = maxWidth / width, m = mal(24);
           try {
             if (P.FPDFPageObj_GetMatrix(neo, m)) {
@@ -1608,7 +1687,13 @@ function openWith(P, buffer, password) {
           if (findMark(o, MARK_WM)) item.watermark = true;    // 워터마크 글자·그림
           if (findMark(o, MARK_BATES)) item.bates = true;     // v6 Wave D: 베이츠 번호 글자
           if (findMark(o, MARK_DECO)) item.deco = true;       // v6 밑줄·취소선 선(syncDeco가 다시 그린다)
-          { const mk = findMark(o, MARK_OCR); if (mk) item.ocr = markParam(mk, 'm') || 'search'; } // v6 Wave E2: 글자 인식으로 넣은 글자·배경
+          const ocrMark = findMark(o, MARK_OCR);
+          if (ocrMark) {
+            item.ocr = markParam(ocrMark, 'm') || 'search';
+            item.ocrLine = markParam(ocrMark, 'line');
+            const score = markParam(ocrMark, 'conf');
+            if (score != null) item.ocrConfidence = Number(score);
+          }
           const st = t === OBJ_TEXT ? styleOf(o) : null;
           if (st) item.style = st;                            // v6 글자 모양 표시(밑줄·취소선·가짜 굵게/기울임·첨자)
           const sb = t === OBJ_TEXT ? substOf(o) : null;      // v6 Wave B 대체 글꼴: { orig, used, kind, session(이번 실행에서 바꿨다) }
@@ -1625,6 +1710,13 @@ function openWith(P, buffer, password) {
           if (fm) { item.fontId = markParam(fm, 'id'); item.fontLabel = markParam(fm, 'label'); }
           P.FPDFPageObj_GetBounds(o, scratch, scratch + 4, scratch + 8, scratch + 12);
           item.bounds = { x0: f32(scratch), y0: f32(scratch + 4), x1: f32(scratch + 8), y1: f32(scratch + 12) };
+          if (ocrMark && t === OBJ_TEXT && markParam(ocrMark, 'frame')) {
+            const pts = ocrFrame(o, ocrMark)?.corners(0);
+            if (pts) {
+              const xs = pts.map((pt) => pt[0]), ys = pts.map((pt) => pt[1]);
+              item.bounds = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+            }
+          }
           if (P.FPDFPageObj_GetFillColor(o, scratch, scratch + 4, scratch + 8, scratch + 12)) {
             item.color = [i32(scratch), i32(scratch + 4), i32(scratch + 8), i32(scratch + 12)];
           }
@@ -1657,12 +1749,23 @@ function openWith(P, buffer, password) {
       } finally { free(scratch); free(mbuf); free(gbuf); P.FPDFText_ClosePage(tp); }
     },
 
+    correctOcr(i, idx, text) {
+      const old = P.FPDFPage_GetObject(page(i), idx), mk = old && findMark(old, MARK_OCR);
+      if (!mk || markParam(mk, 'm') !== 'search' || P.FPDFPageObj_GetType(old) !== OBJ_TEXT ||
+        P.FPDFTextObj_GetTextRenderMode(old) !== 3 || !text.trim()) {
+        return { ok: false, reason: '검색용 OCR 낱말을 선택하고 교정할 내용을 입력하세요.' };
+      }
+      return editOcr(i, idx, old, mk, text, true);
+    },
+
     // 줄바꿈 지원: PDF 텍스트 객체는 한 줄이라 '\n'을 넣으면 □로 그려진다.
     // 첫 줄은 기존 객체에(setOne), 나머지 줄은 같은 폰트·크기·색으로 새 객체를 만들어 행간만큼 아래(idx+k)에 넣는다.
     setText(i, idx, newText) {
       const lines = String(newText ?? '').split(/\r?\n/);
       const p = page(i), orig = P.FPDFPage_GetObject(p, idx);
       if (orig && P.FPDFPageObj_GetType(orig) === OBJ_TEXT) {
+        const mk = findMark(orig, MARK_OCR);
+        if (mk) return editOcr(i, idx, orig, mk, String(newText ?? ''));
         const entry = chosenFont(orig);
         if (entry && fontRegistry.missing(entry, lines.join('')).length) return { ok: false, reason: '선택한 폰트에 입력한 글자가 없습니다.', fallbackFont: false };
       }
@@ -1716,6 +1819,8 @@ function openWith(P, buffer, password) {
     // 폭을 재느라 _setOne을 여러 번 부르므로 batch로 묶어 콘텐츠 재생성을 한 번만 한다
     fitText(i, idx, text, maxWidth, mode = 'wrap') { return api.batch(() => api._fitText(i, idx, text, maxWidth, mode)); },
     _fitText(i, idx, text, maxWidth, mode) {
+      const obj = P.FPDFPage_GetObject(page(i), idx);
+      if (obj && findMark(obj, MARK_OCR)) return api.setText(i, idx, text);
       if (!(maxWidth > 0) || mode === 'none') return api.setText(i, idx, text);
       let revealed = false, measurementFailure = null;
       const width = (s) => { const r = api._setOne(i, idx, s); if (!r.ok) { measurementFailure = r; return -1; } if (r.idx != null) idx = r.idx; revealed ||= !!r.revealed; const b = api.objects(i)[idx].bounds; return b.x1 - b.x0; };
@@ -3972,7 +4077,7 @@ function openWith(P, buffer, password) {
     //   mode 'search'(기본): 낱말마다 보이지 않는 글자(렌더 모드 3)를 그림 위 그 자리에 — 그림은 그대로. 글자 크기는 줄 높이로 정하고(줄 안 낱말은 같은 크기·기준선)
     //                         낱말 폭에 맞춰 가로로만 늘이거나 줄인다. 찾기·복사·개인정보 찾기·내보내기가 이 글자를 읽는다
     //   mode 'edit': 줄마다 보이는 글자 객체 하나(기존 줄 편집기로 고친다). 줄 자리의 그림을 배경색(bg)으로 칠하고(그림이 없으면 배경색 사각형) 같은 높이·색(fg)으로 쓴다.
-    //                         글꼴이 맑은 고딕이라 모양·폭이 원본과 다를 수 있다(가로 배율은 0.75~1.33로만 맞춘다)
+    //                         글꼴이 맑은 고딕이라 모양·폭이 원본과 다를 수 있다(글자 폭이 칸을 넘지 않도록 맞춘다)
     //   replace(기본 true): 그 쪽에 전에 넣은 OCR 글자(RetextPdfOcr)를 먼저 뺀다 — area {x0,y0,x1,y1}가 있으면 그 안에 든 것만(영역 인식)
     // 글꼴은 맑은 고딕 서브셋 하나: 모든 쪽의 글자를 한 번에 모아 서브셋한다(쪽마다 새 서브셋을 넣지 않는다). 글꼴에 없는 글자는 뺀다
     // 반환 { ok, words, lines, dropped(빼낸 글자 수), painted(칠한 그림), covers(배경 사각형), removed(뺀 옛 OCR 객체), pages:[i] }
@@ -4005,23 +4110,27 @@ function openWith(P, buffer, password) {
       return api.batch(() => {
         for (const pg of list) {
           const p = page(pg.i);
-          if (opts.replace !== false) removed += removeOcrIn(pg.i, opts.area || null);
-          const good = pg.lines.filter(okLine).map((l) => ({ ...l, words: l.words.map((wd) => ({ text: keep(wd?.text), t0: Number(wd?.t0), t1: Number(wd?.t1) })).filter((wd) => wd.text && finite(wd.t0, wd.t1) && wd.t1 > wd.t0) })).filter((l) => l.words.length);
+          const good = pg.lines.filter(okLine).map((l) => ({ ...l, words: l.words.map((wd) => ({ text: keep(wd?.text), conf: wd?.conf, t0: Number(wd?.t0), t1: Number(wd?.t1) })).filter((wd) => wd.text && finite(wd.t0, wd.t1) && wd.t1 > wd.t0) })).filter((l) => l.words.length);
+          if (mode === 'edit' && dropped) throw bad('표시할 수 없는 글자가 있습니다. 검색용 인식으로 원본을 유지하거나 영역 인식에서 내용을 고쳐 주세요.');
           if (!good.length) continue;
-          // 편집 가능한 글자: 줄 자리의 그림을 배경색으로 먼저 칠한다(줄 사각형 + 0.8pt). 그림이 없는 자리는 배경색 사각형으로 덮는다
+          if (opts.replace !== false) removed += removeOcrIn(pg.i, opts.area || null);
+          // Interactive conversions prefer oriented covers to recompressing
+          // the entire scan. The legacy raster conversion remains opt-in.
           if (mode === 'edit') {
             const rects = good.map((l) => {
               const pts = [[0, 0], [l.w, 0], [0, l.h], [l.w, l.h]].map(([a, b]) => [l.o[0] + l.u[0] * a + l.v[0] * b, l.o[1] + l.u[1] * a + l.v[1] * b]);
               const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
-              const pad = 0.8 + 0.15 * l.h; // 줄 높이는 낱말 위·아래끝의 중앙값이라 튀어나온 획(받침·괄호)까지 덮게 넉넉히
+              const pad = Math.min(0.48, l.h * 0.06);
               return { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad, color: rgba(l.bg, [255, 255, 255, 255]) };
             });
-            const r = paintImageRects(pg.i, rects);
+            const r = opts.overlay ? { painted: 0, covered: [] } : paintImageRects(pg.i, rects);
             painted += r.painted;
             rects.forEach((rc, k) => {
               if (r.covered[k]) return;
-              const o = P.FPDFPageObj_CreateNewRect(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0);
-              if (!o) return;
+              const l = good[k], pad = Math.min(0.48, l.h * 0.06);
+              const o = P.FPDFPageObj_CreateNewRect(-pad, -pad, l.w + 2 * pad, l.h + 2 * pad);
+              if (!o) throw bad('OCR 배경을 그리지 못했습니다.');
+              setMatrix(o, [...l.u, ...l.v, ...l.o]);
               P.FPDFPageObj_SetFillColor(o, ...rc.color); P.FPDFPath_SetDrawMode(o, 1, false);
               tagOcr(o, 'cover'); P.FPDFPage_InsertObject(p, o); covers++;
             });
@@ -4033,23 +4142,26 @@ function openWith(P, buffer, password) {
             const S = clamp(S0 * (l.h / hb), 1, 400), base = -bL.y0 * (S / S0); // 기준선은 줄 아래에서 (잉크 아래끝 깊이)만큼 위
             const [ox, oy] = l.o, [ux, uy] = l.u, [vx, vy] = l.v;
             // tail: 낱말 뒤에 붙이는 띄어쓰기(글자 추출이 낱말 사이 공백을 틈 크기로 짐작하지 않게). 폭 맞춤은 띄어쓰기를 뺀 잉크 상자로 잰다
-            const put = (text, t0, t1, lo, hi, color, rm, tail = '') => {
+            const lineId = newGroupId();
+            const put = (text, t0, t1, lo, hi, color, rm, tail = '', confidence = l.conf) => {
               const o = makeText(font, S, text + tail, null, color);
               const b = tail ? probe(text, S) : boundsOf(o), bw = b.x1 - b.x0;
               const hs = clamp(bw > 0 ? (t1 - t0) / bw : 1, lo, hi);
               const along = t0 - b.x0 * hs;
               setMatrix(o, [ux * hs, uy * hs, vx, vy, ox + ux * along + vx * base, oy + uy * along + vy * base]);
               if (rm) P.FPDFTextObj_SetTextRenderMode(o, rm);
-              tagOcr(o, mode);
+              tagOcr(o, mode, [t0 - along, -base, t1 - t0, l.h], lineId, confidence);
               P.FPDFPage_InsertObject(p, o);
             };
             if (mode === 'search') {
-              l.words.forEach((wd, k) => { put(wd.text, wd.t0, wd.t1, 0.2, 5, [0, 0, 0, 255], 3, k < l.words.length - 1 ? ' ' : ''); words++; });
+              l.words.forEach((wd, k) => { put(wd.text, wd.t0, wd.t1, 0.2, 5, [0, 0, 0, 255], 3, k < l.words.length - 1 ? ' ' : '', wd.conf); words++; });
             } else {
               const bg = rgba(l.bg, [255, 255, 255, 255]);
               let fg = rgba(l.fg, [0, 0, 0, 255]);
               if (Math.abs(fg[0] - bg[0]) + Math.abs(fg[1] - bg[1]) + Math.abs(fg[2] - bg[2]) < 90) fg = bg[0] + bg[1] + bg[2] > 384 ? [0, 0, 0, 255] : [255, 255, 255, 255]; // 배경과 구별되지 않으면 검정(밝은 배경)·흰색
-              put(lineText, l.words[0].t0, l.words[l.words.length - 1].t1, 0.75, 1.33, fg, 0);
+              const width = l.words[l.words.length - 1].t1 - l.words[0].t0;
+              if (opts.area && width < 0.43 * (bL.x1 - bL.x0) * S / S0) throw bad('인식 영역에 비해 글이 너무 깁니다. 내용을 줄이거나 더 넓게 선택하세요.');
+              put(lineText, l.words[0].t0, l.words[l.words.length - 1].t1, 0.01, 1.15, fg, 0);
               words += l.words.length;
             }
             lines++;

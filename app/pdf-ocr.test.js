@@ -124,6 +124,23 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
     const bb = (x0, x1) => ({ x0, y0: 0, x1, y1: 10 });
     const jw = OCR._test.joinWords([{ text: '개', conf: 90, bbox: bb(0, 10) }, { text: '인', conf: 80, bbox: bb(10, 20) }, { text: '정보', conf: 95, bbox: bb(20, 40) }, { text: '보호법', conf: 90, bbox: bb(50, 80) }], '개인정보 보호법\n');
     assert.deepStrictEqual(jw.map((w) => [w.text, w.bbox.x0, w.bbox.x1]), [['개인정보', 0, 40], ['보호법', 50, 80]]);
+    const { segment } = require('./ocr-layout');
+    const table = { w: 630, h: 280, g: Buffer.alloc(630 * 280, 255) };
+    const draw = (x, y, w, h) => {
+      for (let j = y; j < y + h; j++) table.g.fill(0, j * table.w + x, j * table.w + x + w);
+    };
+    for (const y of [40, 100, 235]) draw(10, y, 600, 3);
+    for (const x of [10, 310, 607]) draw(x, 40, 3, 198);
+    for (const y of [13, 53, 118, 155]) for (const x of [250, 330]) draw(x, y, 44, 25);
+    const copy = Buffer.from(table.g);
+    const result = segment(table);
+    assert.deepStrictEqual(result.boxes.map((b) => [b.x0, b.y0]), [13, 53, 118, 155].flatMap((y) => [[250, y], [330, y]]));
+    assert.ok(copy.equals(table.g), '선 제거는 인식 복사본에만 적용한다');
+    const basic = [{ w: 100, words: [{ text: '웰할인', t0: 0, t1: 46 }, { text: '안내', t0: 57, t1: 100 }] }];
+    const correction = UM.correctedOcrLines(basic, '웹할인 안내');
+    assert.deepStrictEqual(correction[0].words[0], { text: '웹할인', t0: 0, t1: 46 });
+    assert.strictEqual(UM.correctedOcrLines(basic, '웹할인안내')[0].words[0].t1, 100);
+    assert.throws(() => UM.correctedOcrLines(basic, '웹할인\n안내'), /줄 수/);
     // 돌리기·되돌리기는 서로 역
     const g = { g: Buffer.from([1, 2, 3, 4, 5, 6]), w: 3, h: 2 };
     for (const k of [1, 2, 3]) { const r = OCR._test.rotGray(g, k); const [x, y] = OCR._test.unrot(k, ...(k === 1 ? [1.5, 0.5] : k === 2 ? [2.5, 1.5] : [0.5, 2.5]), 3, 2); assert.ok(Number.isFinite(x) && Number.isFinite(y) && r.g.length === 6); }
@@ -281,6 +298,41 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
     lap('검색용 글자 고치기·가리기가 스캔 그림을 지우지 않음(보통 쪽·회전한 쪽) 검사 통과');
   }
 
+  // A rotated scan stores horizontal words on the PDF y-axis. A search-only
+  // typo correction must not change a single pixel, even after reopening.
+  {
+    const { groupLines } = require('./text-grouping');
+    const d = await open(buildPdf({ pages: [{ w: 842, h: 595, content: '' }] }));
+    d.rotatePages([0], 270);
+    const line = { o: [680, 480], u: [0, -1], v: [1, 0], w: 146, h: 12,
+      words: [{ text: '웰할인프로그램', t0: 0, t1: 86, conf: 57 }, { text: '등록을', t0: 90, t1: 134 }] };
+    d.addOcrLayers([{ i: 0, lines: [line, { ...line, o: [663, 480] }] }]);
+    const e = await open(d.save()); d.close();
+    const boxes = groupLines(e.objects(0), { mergeStyledRuns: true, ocrWords: true });
+    assert.strictEqual(boxes.length, 4);
+    const obj = boxes[0].objs[0];
+    assert.strictEqual(obj.ocrConfidence, 57);
+    const before = e._renderRaw(0, 2);
+    assert.ok(e.correctOcr(0, obj.idx, '웹할인프로그램').ok);
+    const f = await open(e.save()); e.close();
+    assert.ok(f._renderRaw(0, 2).data.equals(before.data));
+    assert.strictEqual(f.find(0, '웹할인프로그램').length, 1);
+    assert.strictEqual(f.find(0, '웰할인프로그램').length, 1);
+    assert.strictEqual(f.setText(0, obj.idx, '첫줄\n둘째줄').ok, false);
+    assert.strictEqual(f.fitText(0, obj.idx, '아주긴문장'.repeat(8), 500, 'wrap').ok, false);
+    const edit = f.fitText(0, obj.idx, '웹할인프로그램', 500, 'wrap');
+    assert.ok(edit.ok && edit.revealed);
+    const g = await open(f.save()); f.close();
+    const fixed = g.objects(0)[edit.idx];
+    assert.strictEqual(fixed.ocr, 'fixed');
+    assert.ok(iou(fixed.bounds, obj.bounds) > 0.99);
+    assert.strictEqual(g.find(0, '등록을').length, 2);
+    assert.ok(g.setText(0, fixed.idx, '웹할인').ok);
+    assert.strictEqual(g.objects(0).filter((x) => x.mask).length, 1);
+    g.close();
+    lap('회전 표의 낱말 분리·인식만 교정·보이는 글자 수정·재편집 검사 통과');
+  }
+
   // ── 4. 라우트(진짜 PDFium): 상태 · 문서 OCR(진행·취소·실행 취소) · 찾기 · 영역 인식·넣기 · 일괄 처리 ─────────
   const { _test } = require('./server.js');
   const { server, pdfDocs, jobs } = _test;
@@ -325,6 +377,14 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
     assert.ok(r.body.total >= 1 && iou(union(r.body.hits[0].rects), scan.truth['독서']) >= 0.5, `찾기 라우트: ${JSON.stringify(r.body).slice(0, 200)}`);
     r = await post('/api/pdf/pii/find', { name, kinds: ['phone'] });
     assert.ok((r.body.matches || []).length >= 1, `개인정보 찾기 라우트: ${JSON.stringify(r.body).slice(0, 200)}`);
+    const word = Object.values(pdfDocs).find((entry) => entry.doc.objects(0).some((o) => o.ocr))?.doc.objects(0)
+      .find((o) => o.ocr === 'search' && o.text.trim() === '개인정보');
+    assert.ok(word);
+    r = await post('/api/pdf/ocr-correct', { name, i: 0, idx: word.idx, text: '교정확인' });
+    assert.ok(r.body.ok && r.body.undoLeft === 2);
+    assert.strictEqual((await post('/api/pdf/find', { name, query: '교정확인' })).body.total, 1);
+    assert.ok((await post('/api/pdf/undo', { name })).body.ok);
+    assert.strictEqual((await post('/api/pdf/find', { name, query: '교정확인' })).body.total, 0);
     // 다시 하면 글자가 있는 쪽은 건너뛴다
     r = await post('/api/pdf/ocr', { name, langs: ['kor', 'eng'] });
     assert.deepStrictEqual([r.body.ok, r.body.skipped.length, r.body.pages.length], [false, 1, 0], '이미 글자가 있는 쪽은 건너뛴다');
@@ -348,6 +408,15 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
     assert.strictEqual((await post('/api/pdf/find', { name, query: '개인정보' })).body.total, 1, '같은 영역에 다시 넣으면 교체(두 번 찾히지 않음)');
     assert.strictEqual((await post('/api/pdf/ocr-apply', { name, i: 0, lines: [] })).status, 400);
     assert.strictEqual((await post('/api/pdf/ocr-apply', { name, i: 0, lines: [{ o: ['x', 1], words: [] }] })).body.ok, false, '이상한 줄은 넣지 않는다');
+    const blank = [60, 100, 170, 115];
+    const missed = await post('/api/pdf/ocr-region', { name, i: 0, rect: blank });
+    assert.ok(!missed.body.ok && missed.body.manual && !missed.body.lines.length);
+    const manual = UM.correctedOcrLines([missed.body.manual], '직접 입력');
+    const inserted = await post('/api/pdf/ocr-apply', { name, i: 0, rect: blank, lines: manual, mode: 'edit' });
+    assert.ok(inserted.body.ok && inserted.body.covers === 1 && inserted.body.painted === 0);
+    assert.strictEqual((await post('/api/pdf/find', { name, query: '직접' })).body.total, 1);
+    assert.strictEqual((await post('/api/pdf/ocr-apply', { name, i: 0, rect: blank, lines: manual, mode: 'search' })).status, 409);
+    assert.ok((await post('/api/pdf/undo', { name })).body.ok);
     // 일괄 처리: OCR(검색 가능) — 원본은 그대로, 결과 파일은 찾을 수 있다
     const outDir = path.join(DIR, 'out'); fs.mkdirSync(outDir);
     r = await post('/api/pdf/batch', { paths: [scanFile, multi], action: 'ocr', options: { langs: ['kor', 'eng'] }, outDir, nameSuffix: '-OCR', jobId: 'ocr-batch' });

@@ -251,7 +251,28 @@
   const KIND_LABEL = { pdf: 'PDF', md: 'MD', txt: 'TXT', image: 'IMG' };
   const kindLabel = (p) => KIND_LABEL[fileKind(p)] || 'MD';
 
+  // One editable row per detected strip. Retain actual word positions
+  // when possible, otherwise redistribute only inside that strip.
+  function correctedOcrLines(lines, value) {
+    const rows = String(value).trim().split(/\r?\n/).map((s) => s.trim());
+    if (rows.length !== lines.length || rows.some((s) => !s)) throw new Error('인식한 줄 수를 유지하고 각 줄에 글자를 입력하세요.');
+    return lines.map((l, k) => {
+      const tokens = rows[k].split(/\s+/);
+      if (tokens.some((s) => s.length > 200) || tokens.length > 1000) throw new Error('한 낱말은 200자, 한 줄은 1,000낱말까지 넣을 수 있습니다.');
+      if (tokens.length === l.words.length) return { ...l, words: l.words.map((wd, j) => ({ ...wd, text: tokens[j] })) };
+      const width = tokens.map((s) => [...s].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.55 : 1), 0));
+      const scale = l.w / (width.reduce((a, b) => a + b, 0) + 0.35 * (tokens.length - 1));
+      let x = 0;
+      return { ...l, words: tokens.map((text, j) => {
+        const t0 = x, t1 = x + width[j] * scale;
+        x = t1 + 0.35 * scale;
+        return { text, t0, t1 };
+      }) };
+    });
+  }
+
   const api = {
+    correctedOcrLines,
     DOC_EXT, IMAGE_EXT, OPEN_EXT, extOf, fileKind, kindLabel,
     scanPageInfo, imageStacking,
     MAX_TABS, tabOpen, tabClose, tabMove, dropIndex, tabsToClose, tabCycle, dirtyOf,

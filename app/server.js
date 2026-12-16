@@ -604,10 +604,20 @@ async function ocrPage(doc, i, o, isCancelled, rect = null) {
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     pxRect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
-  const r = await pdfOcr.recognize(bmp, { langs: o.langs, isCancelled, rect: pxRect });
+  const r = await pdfOcr.recognize(bmp, { langs: o.langs, isCancelled, rect: pxRect, layout: rect ? 'table' : o.layout, scale: s * 72 / OCR_DPI });
   if (!r) return null;
   const lines = pdfOcr.toPageLines(r.lines, (pts) => doc.pixelToPage(i, s, pts));
-  return { i, lines, text: r.text, confidence: r.confidence, angle: r.angle, orientation: r.orientation, words: lines.reduce((n, l) => n + l.words.length, 0), ms: r.ms };
+  let manual = null;
+  if (!lines.length && pxRect) {
+    // Map the dragged screen rectangle back to the original page axes.
+    const x = Math.max(0, pxRect.x), y = Math.max(0, pxRect.y);
+    const right = Math.min(bmp.w, pxRect.x + pxRect.w), bottom = Math.min(bmp.h, pxRect.y + pxRect.h);
+    const [o, br, tl] = doc.pixelToPage(i, s, [[x, bottom], [right, bottom], [x, y]]);
+    const w = Math.hypot(br[0] - o[0], br[1] - o[1]), h = Math.hypot(tl[0] - o[0], tl[1] - o[1]);
+    const unit = (p, n) => [(p[0] - o[0]) / n, (p[1] - o[1]) / n];
+    if (w >= 3 && h >= 3 && h <= 72) manual = { o, u: unit(br, w), v: unit(tl, h), w, h, words: [] };
+  }
+  return { i, lines, manual, layout: r.layout, text: lines.map((l) => l.text).join('\n'), confidence: r.confidence, angle: r.angle, orientation: r.orientation, words: lines.reduce((n, l) => n + l.words.length, 0), ms: r.ms };
 }
 // 여러 쪽 인식. skipText면 이미 글자가 있는 쪽(공백 빼고 20자 이상 — 전에 OCR한 쪽 포함)은 건너뛴다. step(k, 알림) → false면 취소(null)
 async function ocrDoc(doc, list, o, step, isCancelled) {
@@ -615,9 +625,13 @@ async function ocrDoc(doc, list, o, step, isCancelled) {
   for (let k = 0; k < list.length; k++) {
     const i = list[k];
     if (!(await step(k, `${i + 1}쪽 글자 인식 중 (${k + 1}/${list.length})`))) return null;
+    const objects = doc.objects(i);
     if (o.skipText) {
-      const info = uiModel.scanPageInfo(doc.objects(i), doc.pageSize(i));
+      const info = uiModel.scanPageInfo(objects, doc.pageSize(i));
       if (info.chars >= 20) { skipped.push({ i, reason: '이미 글자가 있는 쪽' }); continue; }
+    }
+    if (objects.some((x) => x.ocr === 'fixed' || x.ocr === 'edit')) {
+      skipped.push({ i, reason: '이미 보이는 글자로 바꾼 쪽' }); continue;
     }
     const r = await ocrPage(doc, i, o, isCancelled);
     if (!r) return null;
@@ -628,12 +642,12 @@ async function ocrDoc(doc, list, o, step, isCancelled) {
 // 인식한 쪽들에 글자를 넣고, 옆으로·거꾸로 스캔한 쪽(인식이 방향을 바꿔 읽은 쪽)은 /Rotate로 바로 세운다 — 글자 객체는 그림과 같은 쪽 좌표라 함께 돈다.
 // (돌리지 않으면 글자 추출 순서가 거꾸로 나온다 — 실측: 180° 쪽 비슷함 0.20 → 돌린 뒤 0.92). 반환 addOcrLayers 결과 + rotated:[{ i, by }]
 function ocrApplyPages(doc, pages, mode) {
-  const a = doc.addOcrLayers(pages.map((p) => ({ i: p.i, lines: p.lines })), { mode });
+  const a = doc.addOcrLayers(pages.map((p) => ({ i: p.i, lines: p.lines })), { mode, overlay: true });
   const rotated = pages.filter((p) => p.orientation && p.lines.length).map((p) => ({ i: p.i, by: p.orientation }));
   for (const t of rotated) doc.rotatePages([t.i], t.by);
   return { ...a, rotated };
 }
-const ocrSummary = (p) => ({ i: p.i, words: p.words, lines: p.lines.length, confidence: p.confidence, angle: p.angle, orientation: p.orientation, ms: p.ms });
+const ocrSummary = (p) => ({ i: p.i, layout: p.layout, words: p.words, lines: p.lines.length, confidence: p.confidence, angle: p.angle, orientation: p.orientation, ms: p.ms });
 function ocrReady() {
   const st = pdfOcr.status();
   if (!st.available) throw httpError(503, `글자 인식을 쓸 수 없습니다 — ${st.langs.find((l) => l.error)?.error || '인식 엔진 파일이 없습니다. 앱을 다시 설치하세요'}`);
@@ -645,8 +659,8 @@ function ocrLinesFrom(lines) {
   const num = (v) => Number.isFinite(Number(v)) ? Number(v) : NaN;
   const pt = (a) => (Array.isArray(a) && a.length === 2 ? [num(a[0]), num(a[1])] : [NaN, NaN]);
   return lines.map((l) => ({
-    o: pt(l?.o), u: pt(l?.u), v: pt(l?.v), w: num(l?.w), h: num(l?.h),
-    words: (Array.isArray(l?.words) ? l.words.slice(0, 1000) : []).map((wd) => ({ text: String(wd?.text ?? '').slice(0, 200), t0: num(wd?.t0), t1: num(wd?.t1) })),
+    conf: num(l?.conf), o: pt(l?.o), u: pt(l?.u), v: pt(l?.v), w: num(l?.w), h: num(l?.h),
+    words: (Array.isArray(l?.words) ? l.words.slice(0, 1000) : []).map((wd) => ({ text: String(wd?.text ?? '').slice(0, 200), conf: num(wd?.conf), t0: num(wd?.t0), t1: num(wd?.t1) })),
     ...(Array.isArray(l?.fg) ? { fg: l.fg.slice(0, 3).map(num) } : {}), ...(Array.isArray(l?.bg) ? { bg: l.bg.slice(0, 3).map(num) } : {}),
   }));
 }
@@ -1215,6 +1229,14 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, { ...prepared.result, image: prepared.image, ...stacks(entry) });
     }
+    if (url.pathname === '/api/pdf/ocr-correct' && req.method === 'POST') {
+      const { name, i, idx, text } = await readJson(req);
+      if (typeof text !== 'string' || !text.trim() || text.length > 2000 || /[\r\n]/.test(text)) throw httpError(400, '교정할 글 한 줄을 입력하세요.');
+      const entry = await getEditableDoc(name);
+      pageIndex(entry.doc, i);
+      const r = await editTransaction(entry, i, [{ idx, text }], { primary: idx, ocrOnly: true });
+      return json(res, 200, { ok: true, lineIdxs: [r.primaryResult.idx], ...stacks(entry) });
+    }
     if (url.pathname === '/api/pdf/edit' && req.method === 'POST') {
       const { name, i, idx, text } = await readJson(req);
       const entry = await getEditableDoc(name);
@@ -1777,7 +1799,7 @@ const server = http.createServer(async (req, res) => {
       const job = startJob(q.jobId, 'ocr', list.length + 1);
       entry.busy = true;
       try {
-        const r = await ocrDoc(doc, list, { langs, skipText: q.skipText !== false, dpi: q.dpi },
+        const r = await ocrDoc(doc, list, { langs, skipText: q.skipText !== false, dpi: q.dpi, layout: q.layout },
           async (k, message) => { await tick(); return progress(job, { done: k, message }); }, () => job.cancelled);
         if (!r) return json(res, 200, { ok: false, cancelled: true, ...stacks(entry) }); // 문서는 아직 그대로다
         await tick();
@@ -1805,7 +1827,7 @@ const server = http.createServer(async (req, res) => {
       entry.busy = true; // 읽는 동안 문서가 바뀌면 좌표가 어긋난다(몇 초)
       try {
         const r = await ocrPage(doc, i, { langs }, null, rect);
-        return json(res, 200, { ok: !!r.lines.length, i, rect, text: r.text, lines: r.lines, words: r.words, confidence: r.confidence, angle: r.angle, ms: r.ms });
+        return json(res, 200, { ok: !!r.lines.length, i, rect, text: r.text, lines: r.lines, manual: r.manual, words: r.words, confidence: r.confidence, angle: r.angle, ms: r.ms });
       } finally { entry.busy = false; }
     }
     // 영역 OCR 결과를 그 자리에 넣기: { name, i, lines(ocr-region이 준 것), mode:'search'|'edit', rect?(이 안의 옛 OCR 글자는 뺀다) } — 실행 취소 한 번
@@ -1815,7 +1837,11 @@ const server = http.createServer(async (req, res) => {
       const entry = await getEditableDoc(q.name);
       const i = pageIndex(entry.doc, q.i);
       const area = Array.isArray(q.rect) && q.rect.length === 4 && q.rect.every((v) => Number.isFinite(Number(v))) ? (([l, b, r2, t]) => ({ x0: Math.min(l, r2), y0: Math.min(b, t), x1: Math.max(l, r2), y1: Math.max(b, t) }))(q.rect.map(Number)) : null;
-      const a = await mutate(entry, i, () => { const x = entry.doc.addOcrLayers([{ i, lines }], { mode, area, replace: !!area }); return x.ok ? x : { ...x, ok: false }; });
+      if (entry.doc.objects(i).some((x) => (x.ocr === 'fixed' || x.ocr === 'edit') && (!area ||
+        (x.bounds.x0 < area.x1 && x.bounds.x1 > area.x0 && x.bounds.y0 < area.y1 && x.bounds.y1 > area.y0)))) {
+        throw httpError(409, '이미 보이는 OCR 글자가 있습니다. 글자 고치기에서 직접 수정하세요.');
+      }
+      const a = await mutate(entry, i, () => { const x = entry.doc.addOcrLayers([{ i, lines }], { mode, area, overlay: true, replace: !!area }); return x.ok ? x : { ...x, ok: false }; });
       return json(res, 200, { ok: a.ok !== false, mode, words: a.words, lines: a.lines, dropped: a.dropped, painted: a.painted, covers: a.covers, replaced: a.removed, i, ...stacks(entry) });
     }
     // 양식 칸 목록: { type('none'·'acroform'·'xfa-full'·'xfa-foreground'), fields:[…] }. XFA 전용은 칸이 없다(화면이 "지원하지 않는 XFA 양식"을 알린다)

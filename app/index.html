@@ -587,7 +587,10 @@
   #ocrBanner .sp{flex:1}#ocrBanner button{font:inherit;font-size:12px;padding:2px 10px}
   #ocrBanner #ocrBannerClose{background:none;border:0;color:inherit;font-size:15px;padding:0 4px;cursor:pointer}
   #ocrBannerPages{opacity:.8}
+  .pdfBox.ocrUncertain:hover{outline:2px dashed var(--badText)}
   #ocrDialog .checks b{white-space:nowrap}
+  #ocrDialog .checks label{word-break:keep-all}
+  #ocrDialog .checks label .hint2{min-width:0}
   .ocrPop{position:fixed;z-index:40;width:420px;max-width:calc(100vw - 24px);background:var(--panel);color:var(--fg);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--shadow);padding:10px 12px}
   .ocrPop h5{margin:0 0 6px;font-size:13px;display:flex;gap:8px;align-items:baseline}.ocrPop h5 .hint2{font-weight:400}
   .ocrPop textarea{width:100%;box-sizing:border-box;min-height:84px;max-height:40vh;resize:vertical;background:var(--input);color:var(--fg);border:1px solid var(--line2);border-radius:6px;padding:6px 8px;font:inherit;font-size:13px;line-height:1.5}
@@ -1141,12 +1144,13 @@
   <p class="hint2">쪽 그림에서 글자를 읽습니다. 앱에 들어 있는 인식 엔진만 쓰고, 문서를 PC 밖으로 보내지 않습니다.</p>
   <div class="row"><span class="pnLbl">언어</span><label><input type="checkbox" class="ocrLang" value="kor" checked>한국어</label><label><input type="checkbox" class="ocrLang" value="eng" checked>영어</label></div>
   <div class="row"><span class="pnLbl">쪽</span><span class="rangePick" id="ocrRange" data-default="all"></span></div>
+  <div class="row"><label for="ocrLayout" class="pnLbl">문서 구조</label><select id="ocrLayout"><option value="auto">자동 감지 (권장)</option><option value="table">표·서식 우선</option><option value="page">일반 문서</option></select></div>
   <div class="checks col" role="radiogroup" aria-label="인식 결과를 넣는 방식">
-    <label><input type="radio" name="ocrMode" value="search" checked><b>검색 가능한 텍스트</b> <span class="hint2">— 그림은 그대로 두고 그 위에 보이지 않는 글자를 낱말마다 겹칩니다(찾기·복사·개인정보 찾기·내보내기)</span></label>
-    <label><input type="radio" name="ocrMode" value="edit"><b>편집 가능한 텍스트</b> <span class="hint2">— 글자 자리를 배경색으로 지우고 같은 크기·색의 글자로 다시 씁니다(줄마다 고칠 수 있음)</span></label>
+    <label><input type="radio" name="ocrMode" value="search" checked><b>검색 가능한 텍스트</b> <span class="hint2">(권장) 그림은 그대로 두고, 글자 고치기에서 선택한 낱말만 다시 씁니다.</span></label>
+    <label><input type="radio" name="ocrMode" value="edit"><b>편집 가능한 텍스트</b> <span class="hint2">모든 인식 결과를 줄별로 다시 그립니다.</span></label>
   </div>
   <p class="rasterNote" id="ocrEditNote" hidden>⚠ 편집 가능한 텍스트는 원래 글꼴 대신 맑은 고딕으로 다시 쓰므로 글자 모양·줄 길이가 바뀔 수 있습니다. 잘못 읽은 글자도 그대로 쓰이니 결과를 확인하세요 — 실행 취소 한 번으로 되돌립니다.</p>
-  <div class="checks col"><label><input type="checkbox" id="ocrSkipText" checked>이미 글자가 있는 쪽은 건너뛰기 <span class="hint2">— 끄면 전에 인식한 글자를 지우고 다시 읽습니다</span></label></div>
+  <div class="checks col"><label><input type="checkbox" id="ocrSkipText" checked>글자가 있는 쪽 건너뛰기 <span class="hint2">끄면 검색용 OCR을 다시 합니다.</span></label></div>
   <p class="hint2" id="ocrInfo"></p>
   <div class="row" style="min-height:20px;margin:0"><span id="ocrError" class="bad" role="alert" hidden></span></div>
   <div class="row"><span class="sp"></span><button id="ocrRun" class="pri" type="button">인식 시작</button><button id="ocrCancel" type="button">취소</button></div>
@@ -1296,7 +1300,8 @@
 <!-- v6 Wave E2 영역 글자 인식 결과: 읽은 글(고를 수 있게) · [복사] · [이 자리에 글자 넣기] 검색용(보이지 않게)·보이게 -->
 <div id="ocrPop" class="ocrPop" role="dialog" aria-label="영역 글자 인식" hidden>
   <h5>영역 글자 인식 <span id="ocrPopInfo" class="hint2"></span></h5>
-  <textarea id="ocrPopText" readonly spellcheck="false" aria-label="읽은 글"></textarea>
+  <p id="ocrPopHelp" class="hint2">줄 수를 유지한 채 오자를 고칠 수 있습니다. 한 칸만 바꾸려면 해당 칸만 드래그하세요.</p>
+  <textarea id="ocrPopText" spellcheck="false" aria-label="인식 결과 교정"></textarea>
   <div class="row" style="min-height:18px;margin:2px 0 0"><span id="ocrPopError" class="bad" role="alert" hidden></span></div>
   <div class="row"><button id="ocrPopCopy" type="button">복사</button><span class="sp"></span><span class="hint2">이 자리에 글자 넣기:</span>
     <button id="ocrPopSearch" class="pri" type="button" title="그림은 그대로 두고 보이지 않는 글자를 겹칩니다(찾기·복사용)">검색용</button>
@@ -2912,13 +2917,19 @@ async function mutateThenRefresh(i, path, payload) {
 }
 // page = pdfPages[i]({w,h,rotation}, 회전 후). 상자 좌표는 pdfToScreen이 회전을 반영해 화면 px로 바꿔 준다(WP-B2).
 function drawOverlay(wrap, i, objs, page) {
-  const lines = groupLines(objs).map((line) => {
+  const lines = window.groupLines(objs, { mergeStyledRuns: true, ocrWords: true }).map((line) => {
     const b = line.bounds, box = document.createElement('div'), s = pdfToScreen(page, b);
     box.className = 'pdfBox';
     if (line.objs.some((o) => o.hidden)) { box.classList.add('hiddenText'); box.title = '투명 글자(그림 위 검색용). 수정하면 그림을 배경색으로 덮고 글자를 새로 그립니다'; }
+    const word = line.objs[0];
+    if (word.ocr) {
+      box.title = (word.ocrConfidence != null ? '인식 신뢰도 ' + word.ocrConfidence + '% · ' : '') + '이 글자만 고치기';
+      if (word.ocrConfidence != null && word.ocrConfidence < 75) box.classList.add('ocrUncertain');
+    }
     box.style.left = s.left + 'px'; box.style.top = s.top + 'px'; box.style.width = s.width + 'px'; box.style.height = s.height + 'px';
     attachDrag(box, async (dxPx, dyPx) => {
       const { dx, dy } = screenDeltaToPdf(page, dxPx, dyPx);
+      if (line.objs.some((o) => o.ocr && o.hidden)) { await refreshPage(i); return flash('검색용 글자를 옮기려면 먼저 내용을 고치세요.'); }
       const idxs = lineIdxs(line);
       await mutateThenRefresh(i, '/api/pdf/move', { name: cur, i, idxs, dx, dy });
     }, (e) => (e && e.shiftKey ? toggleMulti(i, line, wrap, box) : e && (e.ctrlKey || e.metaKey) ? (clearMulti(), selectParagraph(i, line, wrap)) : (clearMulti(), selectLine(i, line, wrap, box)))); // Shift 클릭 = 여러 상자 선택, Ctrl 클릭 = 문단
@@ -3053,6 +3064,7 @@ function renderMultiBar() {
 async function groupSelected() {
   const entries = [...multi.values()], i = entries[0].i;
   if (entries.some((e) => e.i !== i)) return flash('같은 쪽의 상자만 묶을 수 있습니다');
+  if (entries.some((e) => e.line.objs.some((o) => o.ocr))) return flash('OCR 글자는 원래 위치를 지키기 위해 따로 고칩니다. 여러 낱말은 영역 글자 인식으로 선택하세요.');
   const idxs = [...new Set(entries.flatMap((e) => lineIdxs(e.line)))];
   await pdfMutate('/api/pdf/group', { name: cur, i, idxs });
   clearMulti(); await refreshPage(i);
@@ -3185,13 +3197,14 @@ function mapRangeToParts(objs, from, to, seps = []) { // seps[j]: objs[j]와 obj
 const runLine = (line) => ({ objs: line.objs.map((o) => ({ idx: o.idx, text: o.text, ...(o.partFrom != null ? { from: o.partFrom, to: o.partFrom + o.text.length } : {}) })), seps: line.seps });
 // 조각별 편집을 쓸 수 있는 줄: 투명 글자·묶음·회전 글자가 아닌 줄. 쓸 줄: 글꼴·색이 섞였거나(runs) 객체 안 부분(15d)이 있는 줄
 const flatObj = (o) => !o.matrix || (Math.abs(o.matrix[1]) < 1e-3 && o.matrix[0] > 0 && o.matrix[3] > 0);
-const runEditable = (line) => !line.group && line.objs.every((o) => !o.hidden && flatObj(o));
+const runEditable = (line) => !line.group && line.objs.every((o) => !o.hidden && !o.ocr && flatObj(o));
 const needsRunEdit = (line) => runEditable(line) && ((line.runs?.length || 0) > 1 || line.objs.some((o) => o.partFrom != null));
 // 방금 고친 줄이 페이지 폭을 넘거나 같은 행의 다른 줄과 겹치면 경고 (재배치는 하지 않음, 다음 편집 전까지 빨간 테두리)
 function checkOverflow(i, editedIdx, boxed) {
   const hit = boxed.find(({ line }) => line.objs.some((o) => o.idx === editedIdx));
   if (!hit) return;
   const { line, box } = hit, b = line.bounds, size = line.size || 10;
+  if (line.objs.some((o) => o.ocr)) return; // OCR is constrained in the writing axes by the engine.
   const tooWide = b.x1 > pdfPages[i].w - 10;
   const overlaps = boxed.some(({ line: o }) => o !== line && Math.abs(o.bounds.y0 - b.y0) < 0.3 * size && b.x0 < o.bounds.x1 && b.x1 > o.bounds.x0);
   if (tooWide || overlaps) { box.style.outline = '1px solid #e07a7a'; flash('글이 원래 자리보다 길어 오른쪽과 겹칩니다 — 줄여 보세요'); }
@@ -3252,8 +3265,9 @@ function openInlineEditor(initialText, caret) {
   const fontName = selectedObj.objs[0]?.fontLabel || (font || '').replace(/^[A-Z]+\+/, '') || '기본 글꼴';
   const panel = document.createElement('div');
   panel.className = 'pdfEditor';
+  const isOcr = selectedObj.objs.some((o) => o.ocr);
   const hiddenNote = selectedObj.objs.some((o) => o.hidden) ? ' · 검색용 투명 글자: 표시된 글꼴은 그림 속 서체와 다를 수 있습니다. 적용하면 그림을 덮고 새로 그립니다.' : '';
-  const heading = document.createElement('h5'); heading.textContent = para ? `이 문단 고치기 (${para.length}줄)` : '이 줄 고치기';
+  const heading = document.createElement('h5'); heading.textContent = isOcr ? 'OCR 글자 고치기' : para ? `이 문단 고치기 (${para.length}줄)` : '이 줄 고치기';
   const fontHint = document.createElement('div'); fontHint.className = 'hint2';
   // 글꼴·색이 섞인 줄: 고친 글자만 그 조각 모양으로 다시 쓴다(조각별 편집). 폰트 맞추기는 줄 전체를 첫 조각 모양 하나로 그린다(2단계 결정 — 아래 openFonts)
   const runsNote = (selectedObj.runs?.length || 0) > 1 ? ` · 글자 모양 ${selectedObj.runs.length}가지(굵게·색 등) — 고친 글자만 그 모양으로 다시 씁니다` : '';
@@ -3303,7 +3317,8 @@ function openInlineEditor(initialText, caret) {
   fitSel.value = localStorage.getItem('retextpdf.fit') || 'wrap';
   fitSel.onchange = () => localStorage.setItem('retextpdf.fit', fitSel.value);
   alignRow.append(fitLbl, fitSel);
-  if (para) { alignLbl.hidden = alignSel.hidden = fitLbl.hidden = fitSel.hidden = true; } // 문단은 왼쪽 맞춤으로 다시 흘린다
+  if (isOcr) { alignRow.hidden = selectedObj.objs.some((o) => o.hidden); alignSel.value = 'left'; fitSel.value = 'none'; }
+  if (para || isOcr) { alignLbl.hidden = alignSel.hidden = fitLbl.hidden = fitSel.hidden = true; } // 문단은 왼쪽 맞춤으로 다시 흘린다
   // sx,sy는 화면 방향 단위(오른쪽+,아래+) — screenDeltaToPdf(scale=1)로 회전에 맞는 PDF pt 이동량으로 바꾼다(WP-B2)
   for (const [sym, sx, sy] of [['◀', -1, 0], ['▲', 0, -1], ['▼', 0, 1], ['▶', 1, 0]]) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = sym;
@@ -3315,6 +3330,16 @@ function openInlineEditor(initialText, caret) {
   const row = document.createElement('div'); row.className = 'row';
   const okBtn = document.createElement('button'); okBtn.className = 'pri'; okBtn.textContent = '적용 (Enter)';
   const cancelBtn = document.createElement('button'); cancelBtn.textContent = '취소 (Esc)';
+  const canCorrect = isOcr && !multi && !selectedObj.group && selectedObj.objs[0].ocr === 'search';
+  if (canCorrect) {
+    const correct = document.createElement('button');
+    correct.textContent = '인식만 교정'; correct.className = 'pri';
+    correct.title = '스캔 그림을 그대로 두고 검색과 복사에 쓰이는 글자만 교정합니다.';
+    correct.onclick = () => commit(true);
+    row.appendChild(correct);
+    okBtn.classList.remove('pri'); okBtn.textContent = '화면 글자 변경 (Enter)';
+    fontHint.textContent = '원본이 맞으면 [인식만 교정]을 누르세요. 화면 글자 변경은 이 낱말을 다시 그립니다.';
+  }
   row.append(okBtn, cancelBtn);
   if (selectedObj.group) { const ug = document.createElement('button'); ug.textContent = `그룹 해제 (${selectedObj.objs.length}개)`; ug.onclick = ungroup; row.appendChild(ug); }
   // 문단 선택: 이 줄이 여러 줄 문단에 들어 있으면 단추(두 번 클릭·Ctrl+클릭과 같다)
@@ -3333,6 +3358,8 @@ function openInlineEditor(initialText, caret) {
   panel.appendChild(maskHint);
 
   const tip = document.createElement('div'); tip.className = 'tip'; tip.textContent = para ? 'Shift+Enter로 넣은 줄바꿈은 그 자리에서 줄을 나눕니다. 늘어난 줄은 아래에 같은 간격으로 붙습니다.' : 'Shift+Enter로 줄을 나누면 줄마다 아래에 배치됩니다.';
+  if (isOcr) tip.textContent = selectedObj.group ? '그룹을 해제한 다음 낱말을 선택하세요.' :
+    canCorrect ? '여러 낱말은 [영역 인식]으로 고치세요. 바깥을 누르면 인식만 교정합니다.' : '원래 폭과 높이에 맞춥니다.';
   panel.appendChild(tip);
   panel.style.visibility = 'hidden';
   wrap.appendChild(panel);
@@ -3357,8 +3384,10 @@ function openInlineEditor(initialText, caret) {
   const close = () => { panel.remove(); box.classList.remove('editing'); (para || []).forEach((m) => m.box?.classList.remove('editing')); if (selectedObj && selectedObj.box === box) selectedObj = null; updateCtxBar(); };
 
   let committing = false; // 적용 요청이 끝나기 전의 Enter·버튼 중복 호출을 막는다
-  const commit = async () => {
+  const commit = async (ocrOnly = false) => {
     if (committing || !selectedObj) return;
+    if (isOcr && selectedObj.group) return flash('그룹 해제 후 글자를 선택하세요.');
+    if (isOcr && /[\r\n]/.test(ta.value)) return flash('OCR 글자는 한 줄씩 고쳐 주세요.');
     const newText = ta.value || ' ', align = alignSel.value; // 빈 문자열은 PDFium을 죽이므로 공백으로 대체
     const sel = selectedObj, name = cur;
     const { i, objs, shown: text, bounds: oldBounds } = sel; // 편집 창에 보여 준 글(소프트 하이픈 뺀 것)과 비교한다
@@ -3367,7 +3396,7 @@ function openInlineEditor(initialText, caret) {
     try {
       // 폰트 대화상자는 투명 글자(그림 속 서체)이거나 이미 폰트를 지정한 줄에서만 자동으로 연다. 원본 폰트에 없는 글자를 넣는 흔한 경우는
       // 예전처럼 맑은 고딕 폴백으로 바로 고친다(대화상자는 [폰트 맞추기] 버튼으로 언제든 열 수 있다).
-      if (newText !== text && newText.trim() && !/[\r\n]/.test(newText) && objs.length === 1 && !sel.group && (objs[0].hidden || objs[0].fontId)) {
+      if (newText !== text && newText.trim() && !/[\r\n]/.test(newText) && objs.length === 1 && !sel.group && !isOcr && (objs[0].hidden || objs[0].fontId)) {
         try {
           const status = await apiPost('/api/pdf/font-status', { name, i, idx: objs[0].idx, text: newText });
           if (sel !== selectedObj || name !== cur || newText !== (ta.value || ' ')) return;
@@ -3398,7 +3427,9 @@ function openInlineEditor(initialText, caret) {
       // 정렬 유지(가운데/오른쪽)는 서버가 같은 트랜잭션에서 이동한다 — 편집 한 번이 Ctrl+Z 한 번으로 되돌아간다
       const alignReq = align !== 'left' ? { mode: align, oldBounds } : undefined;
       const fit = fitSel.value;
-      if (fit === 'none') {
+      if (ocrOnly === true && canCorrect) {
+        r = await pdfMutate('/api/pdf/ocr-correct', { name, i, idx: first.idx, text: newText });
+      } else if (fit === 'none') {
         const edits = [...blank.map((idx) => ({ idx, text: ' ' })), { idx: first.idx, text: newText }];
         r = await pdfMutate('/api/pdf/edits', { name, i, edits, remove, align: alignReq });
       } else {
@@ -3419,6 +3450,7 @@ function openInlineEditor(initialText, caret) {
     await refreshPage(i, idxs[0]);
     const addedLines = (r.results || []).reduce((n, x) => n + (x.inserted || 0), 0);
     const revealed = (r.results || []).some((x) => x.revealed) || r.revealed;
+    if (ocrOnly === true && canCorrect) return flash('인식 글자만 교정했습니다. 스캔 그림은 그대로입니다.');
     flash(revealed ? '그림으로 그려진 글자였습니다 — 그림을 배경색으로 덮고 글자를 새로 그렸습니다' : r.scaled ? `폭에 맞춰 글자를 ${Math.round(r.scaled * 100)}%로 줄였습니다` : addedLines ? `줄 ${addedLines}개를 아래에 추가했습니다 — 기존 줄과 겹치면 드래그로 옮기세요` : r.fallbackFont ? '원본 폰트에 없는 글자라 맑은 고딕으로 대체됨' : '저장 전 (Ctrl+S)');
   };
   // 조각별 편집·문단 다시 흘리기 결과: 쪽을 다시 그리고 알린다. 새로 늘어난 줄이 아래 글자와 겹치면 서버가 overlap으로 알려 준다
@@ -3430,10 +3462,10 @@ function openInlineEditor(initialText, caret) {
       : r.scaled ? `폭에 맞춰 글자를 ${Math.round(r.scaled * 100)}%로 줄였습니다` : r.addedLines ? `줄 ${r.addedLines}개를 아래에 더했습니다`
         : sel.para ? `문단을 다시 흘렸습니다 — ${r.lines || 0}줄 (Ctrl+Z로 되돌리기)` : r.fallbackFont ? '원본 폰트에 없는 글자라 맑은 고딕으로 대체됨(굵기·색·기울임은 그 조각대로)' : '저장 전 (Ctrl+S)', r.overlap ? 6000 : undefined);
   }
-  okBtn.onclick = commit;
+  okBtn.onclick = () => commit();
   cancelBtn.onclick = close;
   // 패널 밖 빈 곳을 누르면 닫는다(closePanelsOnOutside). 글을 고쳤으면 버리지 않고 적용한다 — 실행 취소로 되돌릴 수 있다
-  panel.onOutside = () => (ta.value !== selectedObj?.shown ? commit() : close());
+  panel.onOutside = () => (ta.value !== selectedObj?.shown ? commit(canCorrect) : close());
   ta.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중 Enter는 글자 확정이다 — 적용하지 않는다
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
@@ -8435,7 +8467,8 @@ async function openOcrDialog(opts = {}) {
   });
   const scanned = ocrScannedPages();
   if (opts.scanned && scanned.length && scanned.length < pdfPages.length) setRangePick($('#ocrRange'), 'custom', ocrPagesText(scanned)); else setRangePick($('#ocrRange'), 'all');
-  const mode = o.mode === 'edit' ? 'edit' : 'search';
+  const mode = 'search'; // Avoid carrying a destructive whole-page rewrite into the next document.
+  $('#ocrLayout').value = ['page', 'table'].includes(o.layout) ? o.layout : 'auto';
   document.querySelectorAll('input[name="ocrMode"]').forEach((r) => { r.checked = r.value === mode; });
   $('#ocrSkipText').checked = o.skipText !== false;
   ocrSyncMode();
@@ -8456,15 +8489,17 @@ $('#ocrRun').onclick = async () => {
   const range = readRangePick($('#ocrRange'));
   if (!range.ok) return showError('#ocrError', range.error);
   const mode = wdRadio('ocrMode') === 'edit' ? 'edit' : 'search', skipText = $('#ocrSkipText').checked, name = cur;
+  const layout = $('#ocrLayout').value;
   showError('#ocrError', ''); $('#ocrRun').disabled = true;
   let r;
-  try { r = await runJob('글자 인식(OCR)', (jobId) => pdfMutate('/api/pdf/ocr', { name, pages: range.idxs.map((k) => k + 1).join(','), langs, mode, skipText, jobId }, { silent: true })); }
+  try { r = await runJob('글자 인식(OCR)', (jobId) => pdfMutate('/api/pdf/ocr', { name, pages: range.idxs.map((k) => k + 1).join(','), langs, mode, skipText, layout, jobId }, { silent: true })); }
   catch (error) { if (!error.cancelled) showError('#ocrError', error.message); return; }
   finally { $('#ocrRun').disabled = false; }
   if (r.cancelled) return flash('글자 인식을 취소했습니다 — 문서는 바뀌지 않았습니다', 3000);
-  saveJson('retextpdf.ocr', { langs, mode, skipText });
+  saveJson('retextpdf.ocr', { langs, layout, skipText });
   if (r.ok === false) {
     const sk = (r.skipped || []).length;
+    if (r.skipped?.some((p) => p.reason === '이미 보이는 글자로 바꾼 쪽')) return showError('#ocrError', '이미 보이는 글자로 바꾼 쪽은 보호됩니다. 글자 고치기에서 수정하세요.');
     return showError('#ocrError', sk && !(r.pages || []).length ? `고른 쪽에 이미 글자가 있어 건너뛰었습니다(${sk}쪽) — 다시 읽으려면 [이미 글자가 있는 쪽은 건너뛰기]를 끄세요` : '읽을 수 있는 글자를 찾지 못했습니다');
   }
   $('#ocrDialog').close();
@@ -8495,8 +8530,18 @@ function ocrShowPop(p) {
   st.pop = p;
   const found = !!p.r.lines?.length;
   $('#ocrPopText').value = p.r.text || '';
+  $('#ocrPopHelp').textContent = found ? '줄 수를 유지한 채 오자를 고쳐 주세요. 한 칸만 바꾸려면 그 칸만 드래그하세요.' :
+    p.r.manual ? '한 줄을 직접 입력하세요. [보이게]는 선택 영역 전체를 흰색으로 덮고 글자를 넣습니다.' :
+    '표 선을 제외하고 한 줄 높이로 다시 선택해 주세요.';
+  if (!found && p.r.manual) p.r.lines = [p.r.manual];
   $('#ocrPopInfo').textContent = found ? `${p.i + 1}쪽 · 낱말 ${p.r.words}개 · 신뢰도 ${p.r.confidence}%` : `${p.i + 1}쪽 · 글자를 찾지 못했습니다`;
-  for (const id of ['#ocrPopCopy', '#ocrPopSearch', '#ocrPopEdit']) $(id).disabled = !found;
+  const update = () => {
+    const empty = !$('#ocrPopText').value.trim();
+    $('#ocrPopCopy').disabled = empty;
+    $('#ocrPopSearch').disabled = $('#ocrPopEdit').disabled = empty || !p.r.lines.length;
+  };
+  $('#ocrPopText').oninput = update;
+  update();
   showError('#ocrPopError', '');
   pop.hidden = false;
   const b = p.box.getBoundingClientRect(), W = pop.offsetWidth, H = pop.offsetHeight; // 끈 상자 아래(모자라면 위)
@@ -8507,7 +8552,7 @@ function ocrShowPop(p) {
 }
 function ocrHidePop() {
   const st = ocrSt(), p = st.pop;
-  st.pop = null; $('#ocrPop').hidden = true;
+  st.pop = null; $('#ocrPop').hidden = true; $('#ocrPopText').oninput = null; $('#ocrPopText').value = '';
   p?.box?.remove();
 }
 $('#ocrPopClose').onclick = ocrHidePop;
@@ -8521,8 +8566,14 @@ async function ocrPopApply(mode) {
   const p = ocrSt().pop;
   if (!p || cur !== p.name) return ocrHidePop();
   let r;
-  try { r = await pdfMutate('/api/pdf/ocr-apply', { name: p.name, i: p.i, lines: p.r.lines, mode, rect: p.rect }, { silent: true }); }
+  if (p.busy) return;
+  p.busy = true;
+  try {
+    const lines = UM.correctedOcrLines(p.r.lines, $('#ocrPopText').value);
+    r = await pdfMutate('/api/pdf/ocr-apply', { name: p.name, i: p.i, lines, mode, rect: p.rect }, { silent: true });
+  }
   catch (error) { if (!error.cancelled) showError('#ocrPopError', error.message); return; }
+  finally { p.busy = false; }
   if (r.ok === false) return showError('#ocrPopError', '넣을 수 있는 글자가 없습니다');
   ocrHidePop();
   await refreshPage(p.i);

@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { segment } = require('./ocr-layout');
 
 // 설치본(app.asar)에서는 작업 스레드·인식 데이터를 asar 밖(app.asar.unpacked)에서 읽는다 — 작업 스레드는 asar 안 파일을 못 연다
 const unpacked = (p) => p.replace(/([\\/])app\.asar(?=[\\/])/i, '$1app.asar.unpacked');
@@ -218,7 +219,8 @@ function joinWords(words, lineText) {
     const spaced = k < 0 || /\s/.test(t.slice(pos, k));
     if (k >= 0) pos = k + text.length;
     const prev = out[out.length - 1];
-    if (!prev || spaced || !text) { out.push({ ...w, bbox: { ...w.bbox } }); continue; }
+    const gap = prev ? w.bbox.x0 - prev.bbox.x1 : 0;
+    if (!prev || spaced || !text || gap > 1.2 * Math.max(1, w.bbox.y1 - w.bbox.y0, prev ? prev.bbox.y1 - prev.bbox.y0 : 0)) { out.push({ ...w, bbox: { ...w.bbox } }); continue; }
     const n0 = [...prev.text].length, n1 = [...text].length;
     prev.conf = (prev.conf * n0 + w.conf * n1) / (n0 + n1);
     prev.text += text;
@@ -241,6 +243,108 @@ const HANGUL = /[ㄱ-ㆎ가-힣]/, LATIN = /[A-Za-z]/;
 // (tessdata_fast의 kor+eng는 한글 낱말 몇 개를 'SAWS' 같은 영문으로 읽는 일이 있다 — 실측 2026-10-15 독서모임 안내문)
 const needsKorRetry = (line) => line.confidence < 80 || (line.words.some((w) => HANGUL.test(w.text)) && line.words.some((w) => LATIN.test(w.text) && !HANGUL.test(w.text)));
 
+// Read one physical text strip at a time. Artificial white margins keep the
+// neighbouring row out of PSM 7, even for the Korean-only second pass.
+async function readStrip(layout, b, langs, cancelled) {
+  // Short labels need extra whitespace around large, widely spaced glyphs.
+  const pad = b.x1 - b.x0 < 4.2 * (b.y1 - b.y0) ? 16 : 12;
+  const dx = b.x0 - pad, dy = b.y0 - pad;
+  const w = b.x1 - b.x0 + 2 * pad, h = b.y1 - b.y0 + 2 * pad;
+  const crop = Buffer.alloc(w * h, 255);
+  const left = Math.max(0, b.x0 - 2), right = Math.min(layout.w, b.x1 + 2);
+  for (let y = Math.max(0, b.y0 - 2); y < Math.min(layout.h, b.y1 + 2); y++) {
+    layout.g.copy(crop, (y - dy) * w + left - dx, y * layout.w + left, y * layout.w + right);
+  }
+  const png = grayPng(crop, w, h);
+  let d = await run(langs, '7', png, {}, cancelled);
+  if (!d) return null;
+  let l = linesOf(d)[0];
+  if (langs.length > 1 && langs.includes('kor') && (!l || needsKorRetry(l) || (l.confidence < 90 && LATIN.test(l.text)))) {
+    d = await run(['kor'], '7', png, {}, cancelled);
+    if (!d) return null;
+    const alt = linesOf(d)[0];
+    // A low-confidence standalone symbol in a Korean label often comes
+    // from the English model. Prefer a close all-Hangul reading in that case.
+    const label = l && alt && l.confidence < 82 && HANGUL.test(l.text) &&
+      l.words.some((w) => w.confidence < 70 && /^[^\p{L}\p{N}]+$/u.test(w.text)) &&
+      /^[가-힣\s]+$/.test(alt.text) && alt.confidence >= l.confidence - 6;
+    if (alt && (!l || ((label || alt.confidence > l.confidence) && cleanText(alt.text).length >= cleanText(l.text).length * 0.65))) l = alt;
+  }
+  if (l && l.confidence < 82 && langs.includes('kor') && HANGUL.test(l.text)) {
+    // A second contrast curve often helps narrow, pale Korean headings.
+    const high = crop.map((v) => Math.max(0, Math.min(255, (v - 150) * 2 + 128)));
+    d = await run(['kor'], '7', grayPng(high, w, h), {}, cancelled);
+    if (!d) return null;
+    const alt = linesOf(d)[0];
+    if (alt && alt.confidence > l.confidence && cleanText(alt.text).length >= cleanText(l.text).length * 0.75) l = alt;
+  }
+  if (!l) return false;
+  const words = joinWords(l.words.map(({ text, confidence, bbox: q }) => ({ text, conf: confidence, bbox: {
+    x0: Math.max(b.x0, q.x0 + dx), x1: Math.min(b.x1, q.x1 + dx), y0: b.y0, y1: b.y1,
+  } })), l.text).filter((wd) => wd.bbox.x1 > wd.bbox.x0);
+  return { line: l, words, conf: l.confidence, strip: b };
+}
+
+// Keep high-quality, already isolated prose. A single page-mode line covering
+// multiple strips cannot win this comparison, regardless of its confidence.
+async function readLayout(layout, raw, langs, cancelled) {
+  const out = [];
+  const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0))
+    * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const area = (b) => (b.x1 - b.x0) * (b.y1 - b.y0);
+  const used = new Set();
+  const candidates = raw.flatMap((r) => r.words);
+  // Compare only words occupying the same physical spot. Never substitute
+  // a neighbouring word or a guessed spelling from a document dictionary.
+  const reconcile = (strip) => {
+    for (const wd of strip.words) {
+      const b = wd.bbox;
+      for (const alt of candidates) {
+        if (alt.conf < 70 || alt.conf < wd.conf + 3 || !HANGUL.test(alt.text)) continue;
+        const q = alt.bbox;
+        if (overlap(q, b) < 0.60 * Math.max(area(q), area(b))) continue;
+        if (Math.abs(q.x0 - b.x0) + Math.abs(q.x1 - b.x1) > (b.x1 - b.x0) * 0.22) continue;
+        wd.text = alt.text; wd.conf = alt.conf;
+      }
+    }
+  };
+  for (const b of layout.boxes) {
+    if (cancelled()) return null;
+    const prev = raw.find((r) => {
+      if (used.has(r) || !r.words.length) return false;
+      const q = { ...r.line.bbox, y0: wmedian(r.words, (w) => w.bbox.y0), y1: wmedian(r.words, (w) => w.bbox.y1) };
+      return overlap(b, q) > 0.78 * Math.max(area(b), area(q)) &&
+        !layout.boxes.some((other) => other !== b && overlap(q, other) > area(other) * 0.45);
+    });
+    // Large connected components often contain logos, stamps or several
+    // lines of fine print. Keep page segmentation for those areas.
+    const matches = raw.filter((r) => overlap(b, r.line.bbox) > 0.55 * area(r.line.bbox));
+    if (matches.length >= 2 && b.y1 - b.y0 > 1.6 * Math.min(...matches.map((r) => r.line.bbox.y1 - r.line.bbox.y0))) {
+      for (const m of matches) if (!used.has(m)) { out.push(m); used.add(m); }
+      continue;
+    }
+    if (prev && (prev.conf >= 85 || prev.retried)) {
+      out.push(prev); used.add(prev); continue;
+    }
+    const result = await readStrip(layout, b, langs, cancelled);
+    if (result === null) return null;
+    if (result) reconcile(result);
+    if (prev && (!result || result.conf < prev.conf || cleanText(result.line.text).length < cleanText(prev.line.text).length * 0.65)) {
+      out.push(prev); used.add(prev);
+    } else if (result && result.words.some((w) => w.conf >= MIN_WORD_CONF)) out.push(result);
+  }
+  // Preserve isolated lines missed by projection (e.g. faint text). Do not
+  // insert a duplicate or a discarded group across cell boundaries.
+  for (const r of raw) {
+    const b = r.line.bbox;
+    if (!used.has(r) && r.conf >= 50 && !layout.boxes.some((q) => overlap(q, b) > 0.25 * Math.min(area(q), area(b)))) {
+      const i = out.findIndex((o) => (o.strip || o.line.bbox).y0 > b.y0);
+      out.splice(i < 0 ? out.length : i, 0, r);
+    }
+  }
+  return out;
+}
+
 // bmp(RGBA {w,h,stride,data})를 인식한다. rect(px {x,y,w,h})가 있으면 그 안만. 반환(좌표는 모두 bmp px):
 //   { lines:[{ text, conf, quad:{bl,br,tl}, box:{x0,y0,x1,y1}, words:[{ text, conf, quad, box }], fg, bg }], text, confidence, angle(도), orientation(0·90·180·270), ms }
 // 취소되면 null. opts: { langs, isCancelled, orientation:'auto'|0, colors:true }
@@ -252,7 +356,7 @@ async function recognize(bmp, opts = {}) {
   const base = toGray(bmp, rect);
   const isCancelled = opts.isCancelled || (() => false);
   const empty = { lines: [], text: '', confidence: 0, angle: 0, orientation: 0, ms: 0, langs };
-  if (!hasInk(base)) return { ...empty, ms: Date.now() - t0 };
+  if (!hasInk(base) && !opts.rect) return { ...empty, ms: Date.now() - t0 };
   // 1) 바로 읽기(기울기는 tesseract가 재서 바로 세운다 — rotateAuto)
   let k = 0, img = base;
   let data = await run(langs, PSM_PAGE, grayPng(img.g, img.w, img.h), { rotateAuto: true }, isCancelled);
@@ -260,7 +364,7 @@ async function recognize(bmp, opts = {}) {
   // 2) 잘 못 읽었으면(신뢰도×낱말 수 점수 70 미만) 방향을 의심한다: 반 크기로 네 방향을 읽어 점수가 15 이상 높은 방향으로 다시 읽는다(OSD 데이터 없이).
   //    실측(2026-10-15 안내문): 바로 선 쪽 85~94, 거꾸로 선 쪽도 엉터리 낱말을 많이 내며 51 — 그래서 문턱이 45면 180°를 놓쳤다
   const score = (d) => (d.confidence || 0) * Math.min(1, linesOf(d).reduce((n, l) => n + l.words.length, 0) / 8);
-  if (opts.orientation !== 0 && score(data) < 70) {
+  if (!opts.rect && opts.orientation !== 0 && score(data) < 70) {
     const small = halfGray(base);
     let best = { k: 0, s: -1 };
     for (const kk of [0, 1, 2, 3]) {
@@ -287,10 +391,15 @@ async function recognize(bmp, opts = {}) {
   const quadOf = (bb) => ({ bl: toBmp(bb.x0, bb.y1), br: toBmp(bb.x1, bb.y1), tl: toBmp(bb.x0, bb.y0), tr: toBmp(bb.x1, bb.y0) });
   const boxOf = (q) => { const xs = [q.bl[0], q.br[0], q.tl[0], q.tr[0]], ys = [q.bl[1], q.br[1], q.tl[1], q.tr[1]]; return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
   // 3) 한국어+영어면 의심스러운 줄을 한국어만으로 다시 읽어 신뢰도가 높으면 바꾼다(기울기를 세운 경우는 줄 그림을 다시 만들 수 없어 건너뛴다)
-  const raw = linesOf(data).map((l) => ({ line: l, words: joinWords(l.words.map((w) => ({ text: w.text, conf: w.confidence, bbox: w.bbox })), l.text), conf: l.confidence }));
+  let raw = linesOf(data).map((l) => ({ line: l, words: joinWords(l.words.map((w) => ({ text: w.text, conf: w.confidence, bbox: w.bbox })), l.text), conf: l.confidence }));
+  // Bound peak memory of the extra deskew, rule-cleaning and ink buffers.
+  const layout = opts.layout === 'page' || img.w * img.h > 24e6 ? null : segment(img, th, opts.layout === 'table', opts.scale);
   if (langs.includes('kor') && langs.length > 1 && !th) {
     for (const r of raw) {
       if (!needsKorRetry(r.line)) continue;
+      const region = r.line.bbox;
+      // Never feed a whole row of different cells to single-line retry.
+      if (layout && layout.boxes.filter((b) => b.x0 < region.x1 && b.x1 > region.x0 && b.y0 < region.y1 && b.y1 > region.y0).length > 1) continue;
       const pad = 6, bb = r.line.bbox;
       const x0 = Math.max(0, bb.x0 - pad), y0 = Math.max(0, bb.y0 - pad), x1 = Math.min(img.w, bb.x1 + pad), y1 = Math.min(img.h, bb.y1 + pad);
       if (x1 - x0 < 8 || y1 - y0 < 8) continue;
@@ -299,10 +408,15 @@ async function recognize(bmp, opts = {}) {
       const d = await run(['kor'], '7', grayPng(crop, x1 - x0, y1 - y0), {}, isCancelled);
       if (!d) return null;
       const alt = linesOf(d)[0];
-      if (!alt || !(d.confidence > r.conf)) continue;
+      if (!alt || !(d.confidence > r.conf) || cleanText(alt.text).length < 0.65 * cleanText(r.line.text).length) continue;
       r.words = joinWords(alt.words.map((w) => ({ text: w.text, conf: w.confidence, bbox: { x0: w.bbox.x0 + x0, y0: w.bbox.y0 + y0, x1: w.bbox.x1 + x0, y1: w.bbox.y1 + y0 } })), alt.text);
       r.conf = d.confidence; r.retried = true;
     }
+  }
+  if (layout?.boxes.length) {
+    const strips = await readLayout(layout, raw, langs, isCancelled);
+    if (!strips) return null;
+    if (strips.length) raw = strips;
   }
   const lines = [];
   for (const r of raw) {
@@ -313,12 +427,12 @@ async function recognize(bmp, opts = {}) {
     if (!(bb.y1 - bb.y0 >= 2)) continue;
     const quad = quadOf(bb), box = boxOf(quad);
     const line = { text: words.map((w) => w.text).join(' '), conf: Math.round(r.conf), quad, box,
-      words: words.map((w) => { const q = quadOf(w.bbox); return { text: w.text, conf: Math.round(w.conf), quad: q, box: boxOf(q) }; }) };
+      words: words.map((w) => { const q = quadOf({ ...w.bbox, y0: bb.y0, y1: bb.y1 }); return { text: w.text, conf: Math.round(w.conf), quad: q, box: boxOf(q) }; }) };
     if (opts.colors !== false) Object.assign(line, lineColors(bmp, box));
     lines.push(line);
   }
   const conf = lines.length ? Math.round(lines.reduce((s, l) => s + l.conf * l.words.length, 0) / lines.reduce((s, l) => s + l.words.length, 0)) : 0;
-  return { lines, text: lines.map((l) => l.text).join('\n'), confidence: conf, angle: Math.round(th * 18000 / Math.PI) / 100, orientation: k * 90, ms: Date.now() - t0, langs };
+  return { lines, layout: layout?.boxes.length ? 'table' : 'page', text: lines.map((l) => l.text).join('\n'), confidence: conf, angle: Math.round(th * 18000 / Math.PI) / 100, orientation: k * 90, ms: Date.now() - t0, langs };
 }
 function clampRect(r, bmp) {
   const x = Math.max(0, Math.floor(r.x)), y = Math.max(0, Math.floor(r.y));
