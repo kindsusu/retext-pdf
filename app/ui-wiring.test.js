@@ -246,8 +246,8 @@ console.log('OK — 2단계(조각별 편집·문단 선택·15d 부분) 단언 
 
 // 2026-10-03: 앱 이름 Retext PDF(4.0.0). 보이는 이름과 내부 식별자를 모두 새 이름으로 통일했다(기존 사용자 없음 — 호환 코드 없음).
 // Store identityName만 Partner Center가 정한 옛 이름 기반 값이라 그대로 둔다
-assert.strictEqual(pkg.version, '6.3.0', '버전은 6.3.0이다');
-assert.strictEqual(require('../package-lock.json').version, '6.3.0', 'package-lock.json 버전도 6.3.0이다');
+assert.strictEqual(pkg.version, '6.4.0', '버전은 6.4.0이다');
+assert.strictEqual(require('../package-lock.json').version, '6.4.0', 'package-lock.json 버전도 6.4.0이다');
 assert.strictEqual(pkg.productName, 'Retext PDF', 'package.json productName은 Retext PDF다');
 assert.strictEqual(pkg.build.productName, 'Retext PDF', 'build.productName은 Retext PDF다');
 assert.strictEqual(pkg.build.appx.displayName, 'Retext PDF', 'Store 표시 이름은 Retext PDF다');
@@ -274,7 +274,7 @@ assert.match(html, /<title>Retext PDF<\/title>/, 'index.html 제목은 Retext PD
 assert.match(html, /<span id="ver">Retext PDF<\/span>/, '상태줄 오른쪽 끝 브랜드는 Retext PDF다(머리줄은 없앴다)');
 assert.match(html, /\$\('#ver'\)\.textContent = `Retext PDF v\$\{appVersion\}`/, '버전을 받으면 상태줄에 Retext PDF vX.Y.Z로 쓴다');
 assert.match(mainSource, /title: `Retext PDF v\$\{/, '창 제목은 Retext PDF vX.Y.Z다');
-console.log('OK — 앱 이름 변경(Retext PDF 6.3.0) 단언 통과');
+console.log('OK — 앱 이름 변경(Retext PDF 6.4.0) 단언 통과');
 
 // 4.0.1: 앱에 동봉해 첫 실행에 복사하는 샘플은 가상 안내문(독서모임_안내.md/.pdf) 두 개뿐이다.
 // sample.pdf(AI 기능 시절 시험 문서)·회의록_초안.*(회사 회의록처럼 보임)은 테스트 픽스처로 저장소에만 남는다
@@ -1306,6 +1306,14 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.3.0) 단언 통과');
   const twice = [{ type: 'image', bounds: { x0: 0, y0: 0, x1: 595, y1: 337 } }, { type: 'image', bounds: { x0: 0, y0: 0, x1: 595, y1: 337 } }];
   assert.strictEqual(SCAN(twice).imageCover, 0.4, '겹친 그림은 한 번만 센다(합이 아니라 합집합)');
   assert.strictEqual(SCAN(twice).scanned, false);
+  assert.strictEqual(SCAN(twice.slice(0, 1)).kind, 'partial');
+  const native = { type: 'text', text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' };
+  assert.strictEqual(SCAN([twice[0], native]).kind, 'mixed');
+  assert.strictEqual(SCAN([twice[0], { ...native, hidden: true, text: 'X' }]).kind, null);
+  assert.strictEqual(SCAN([twice[0], { ...native, ocr: 'search' }]).kind, null);
+  assert.strictEqual(SCAN([twice[0]], { ...A4, ox: 600 }).imageCover, 0);
+  assert.match(html, /id="ocrFillImages" checked/);
+  assert.match(s, /ocrFillImages'\)\.disabled = edit \|\| !\$\('#ocrSkipText'\)\.checked/);
   const cross = [{ type: 'image', bounds: { x0: 0, y0: 0, x1: 400, y1: 842 } }, { type: 'image', bounds: { x1: 595, y1: 600, x0: 200, y0: 0 } }];
   assert.strictEqual(SCAN(cross).imageCover, Math.round((400 * 842 + 195 * 600) / (595 * 842) * 1000) / 1000, '어긋나게 겹친 두 장의 합집합 넓이');
   const glyph = (k) => ({ type: 'path', bounds: { x0: 40 + (k % 60) * 8, y0: 780 - Math.floor(k / 60) * 14, x1: 46 + (k % 60) * 8, y1: 789 - Math.floor(k / 60) * 14 } });
@@ -1324,7 +1332,7 @@ console.log('OK — 앱 이름 변경(Retext PDF 6.3.0) 단언 통과');
   assert.match(html, /class="rangePick" id="ocrRange"/);
   assert.match(html, /name="ocrMode" value="search" checked><b>검색 가능한 텍스트<\/b>/); assert.match(html, /name="ocrMode" value="edit"><b>편집 가능한 텍스트<\/b>/);
   assert.match(html, /id="ocrEditNote" hidden>⚠ 편집 가능한 텍스트는[^<]*바뀔 수 있습니다/, '편집 가능한 텍스트는 모양이 바뀔 수 있다고 알린다');
-  assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /runJob\('글자 인식\(OCR\)', \(jobId\) => pdfMutate\('\/api\/pdf\/ocr', \{ name, pages: range\.idxs\.map\(\(k\) => k \+ 1\)\.join\(','\), langs, mode, skipText, layout, jobId \}/);
+  assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /runJob\('글자 인식\(OCR\)', \(jobId\) => pdfMutate\('\/api\/pdf\/ocr', \{ name, pages: range\.idxs\.map\(\(k\) => k \+ 1\)\.join\(','\), langs, mode, skipText, fillImages, layout, jobId \}/);
   assert.match(fnBodyOf(s, "$('#ocrRun').onclick = async () =>"), /afterDocChange\(name, /, '끝나면 다시 그리고 실행 취소 토스트');
   assert.match(s, /ocrWords: true/, 'OCR 편집 상자는 낱말 단위');
   assert.match(s, /correct\.onclick = \(\) => commit\(true\)/);

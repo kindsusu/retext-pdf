@@ -20,7 +20,7 @@ process.env.RETEXTPDF_PORT = String(PORT);
 
 const OCR = require('./pdf-ocr');
 const { open } = require('./pdf-engine');
-const { buildPdf } = require('./pdf-test-fixtures');
+const { buildPdf, buildRawPdf } = require('./pdf-test-fixtures');
 const UM = require('./ui-model');
 const pii = require('./pii');
 const MD = require('./pdf-markdown');
@@ -150,6 +150,33 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
   // ── 2. 합성 스캔 → 스캔한 쪽 알아보기 → 인식(한국어+영어) → 보이지 않는 글자 층 ─────────────────
   const scan = await syntheticScan();
   const scanFile = path.join(DIR, '스캔.pdf'); fs.writeFileSync(scanFile, scan.bytes);
+  // Nested forms transform the image twice. The top-level form stays a single object.
+  {
+    const stream = (props, data) => ({ dict: `<< ${props} /Length ${data.length} >>`, data: Buffer.from(data) });
+    const d = await open(buildRawPdf([
+      '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>',
+      stream('', 'q 2 0 0 2 20 10 cm /F Do Q'),
+      stream('/Type /XObject /Subtype /Form /BBox [0 0 190 190] /Resources << /XObject << /G 6 0 R >> >>', 'q 1 0 0 1 10 5 cm /G Do Q'),
+      stream('/Type /XObject /Subtype /Form /BBox [0 0 180 180] /Resources << /XObject << /I 7 0 R >> >>', 'q 160 0 0 160 0 0 cm /I Do Q'),
+      stream('/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray', 'A'),
+    ]));
+    const objects = d.objects(0);
+    assert.strictEqual(objects.length, 1);
+    assert.deepStrictEqual(UM.scanImages(objects), [{ x0: 40, y0: 20, x1: 360, y1: 340 }]);
+    assert.strictEqual(UM.scanPageInfo(objects, d.pageSize(0)).kind, 'image');
+    d.close();
+  }
+  {
+    const d = await open(scan.bytes), bmp = d._renderRaw(0, 2);
+    for (let i = 0; i < bmp.data.length; i++) bmp.data[i] = 165 + Math.round(bmp.data[i] * 90 / 255);
+    const pale = await OCR.recognize(bmp, { orientation: 0 });
+    assert.strictEqual(pale.recovery, 'contrast');
+    assert.ok(pale.text.includes('quick'));
+    bmp.data.fill(255);
+    assert.strictEqual((await OCR.recognize(bmp)).lines.length, 0);
+    d.close();
+  }
   let searchBytes;
   {
     const d = await open(scan.bytes);
@@ -335,6 +362,31 @@ const inkIn = (raw, scale, r) => { // 쪽 좌표 사각형 안의 진한 픽셀 
 
   // ── 4. 라우트(진짜 PDFium): 상태 · 문서 OCR(진행·취소·실행 취소) · 찾기 · 영역 인식·넣기 · 일괄 처리 ─────────
   const { _test } = require('./server.js');
+  {
+    const line = { o: [0, 0], u: [1, 0], v: [0, 1], h: 8, w: 90,
+      words: ['A', 'B', 'C', 'D', 'E'].map((text, i) => ({ text, t0: 20 * i, t1: 20 * i + 10, conf: i === 3 ? 10 : 91 })) };
+    const result = _test.imageTextOnly({ lines: [line], orientation: 90 }, [
+      { type: 'image', bounds: { x0: 0, y0: 0, x1: 79, y1: 15 } },
+      { type: 'text', text: 'B', bounds: { x0: 20, y0: 0, x1: 30, y1: 10 } },
+    ]);
+    assert.deepStrictEqual(result.lines.map((l) => [l.text, l.o, l.w, l.words[0].t0]), [['A', [0, 0], 10, 0], ['C', [40, 0], 10, 0]]);
+    assert.strictEqual(result.orientation, 0);
+    let d = await open(scan.bytes);
+    d.addTextBox(0, { text: 'Existing searchable page title', x: 60, y: 355, size: 16 });
+    const pixels = d._renderRaw(0, 1).data;
+    const read = (fillImages) => _test.ocrDoc(d, [0], { skipText: true, fillImages, dpi: 200 }, async () => true, () => false);
+    assert.strictEqual((await read(false)).skipped.length, 1);
+    const r = await read(true);
+    assert.ok(r.pages[0].supplemental && r.pages[0].words > 3);
+    assert.ok(!r.pages[0].text.includes('Existing'));
+    assert.ok(_test.ocrApplyPages(d, r.pages, 'search').ok);
+    const bytes = d.save(); d.close();
+    d = await open(bytes);
+    assert.ok(pixels.equals(d._renderRaw(0, 1).data));
+    assert.strictEqual(d.find(0, 'Existing').length, 1);
+    assert.strictEqual((await read(true)).skipped.length, 1);
+    d.close();
+  }
   const { server, pdfDocs, jobs } = _test;
   await new Promise((resolve) => server.listen(PORT, '127.0.0.1', resolve));
   const raw = (method, route, data) => new Promise((resolve, reject) => {

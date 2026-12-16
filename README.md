@@ -27,6 +27,14 @@ Requirements: Windows 10 or 11 (x64), about 400 MB of disk space. No account or 
 
 **First launch and SmartScreen (Releases installers only).** The Releases builds are not code-signed, so Windows may show "Windows protected your PC". Check that the file came from this repository's Releases page, then choose **More info → Run anyway**. Alternatively, right-click the downloaded file → **Properties** → tick **Unblock** → OK. Do not turn off Microsoft Defender to get past the warning.
 
+## What's new in 6.4
+
+- **Supplement text in images** (그림 속 글자 보충) adds searchable words inside large images on mixed pages, avoiding existing text. Available for documents and batch OCR. Pages with existing OCR or text inside forms are skipped by default.
+- OCR suggestions now include scans inside PDF forms, partial scans and words drawn as long vector paths. Photos and charts may also trigger a suggestion.
+- OCR adjusts contrast on a temporary copy of faint scans and retries sparse or dark images when it finds little reliable text. Check the flagged pages against the original and select missed lines for regional OCR.
+
+[6.4.0 release notes](https://github.com/kindsusu/retext-pdf/releases/tag/v6.4.0)
+
 ## What's new in 6.3
 
 - **Tables and forms.** OCR uses rules and whitespace to separate cells and rows. Try **표·서식 우선** (Tables and forms) if automatic detection misses a table.

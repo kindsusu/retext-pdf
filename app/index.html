@@ -1151,6 +1151,7 @@
   </div>
   <p class="rasterNote" id="ocrEditNote" hidden>⚠ 편집 가능한 텍스트는 원래 글꼴 대신 맑은 고딕으로 다시 쓰므로 글자 모양·줄 길이가 바뀔 수 있습니다. 잘못 읽은 글자도 그대로 쓰이니 결과를 확인하세요 — 실행 취소 한 번으로 되돌립니다.</p>
   <div class="checks col"><label><input type="checkbox" id="ocrSkipText" checked>글자가 있는 쪽 건너뛰기 <span class="hint2">끄면 검색용 OCR을 다시 합니다.</span></label></div>
+  <div class="checks col"><label><input type="checkbox" id="ocrFillImages" checked>그림 속 글자 보충 <span class="hint2">글자가 있는 쪽에서도 큰 그림 안의 낱말만 검색용으로 추가합니다.</span></label></div>
   <p class="hint2" id="ocrInfo"></p>
   <div class="row" style="min-height:20px;margin:0"><span id="ocrError" class="bad" role="alert" hidden></span></div>
   <div class="row"><span class="sp"></span><button id="ocrRun" class="pri" type="button">인식 시작</button><button id="ocrCancel" type="button">취소</button></div>
@@ -1270,7 +1271,7 @@
     <div data-act="downsample"><span class="pnLbl">최대 dpi</span><input id="bdDpi" type="number" min="30" max="600" value="150" style="width:70px"> 품질 <input id="bdQuality" type="number" min="1" max="100" value="75" style="width:60px"></div>
     <div data-act="docx"><label><input type="checkbox" id="bxDocxImages" checked> 그림 넣기</label> <label><input type="checkbox" id="bxDocxHf" checked> 머리말·꼬리말·쪽 번호 빼기</label></div>
     <div data-act="hwpx"><label><input type="checkbox" id="bxHwpxImages" checked> 그림 넣기</label> <label><input type="checkbox" id="bxHwpxHf" checked> 머리말·꼬리말·쪽 번호 빼기</label></div>
-    <div data-act="ocr"><span class="pnLbl">언어</span><label><input type="checkbox" class="boLang" value="kor" checked>한국어</label><label><input type="checkbox" class="boLang" value="eng" checked>영어</label> <label><input type="checkbox" id="boSkipText" checked> 글자가 있는 쪽은 건너뛰기</label> <span class="hint2">그림 위에 보이지 않는 글자를 겹칩니다(이 PC 안에서만 읽습니다)</span></div>
+    <div data-act="ocr"><span class="pnLbl">언어</span><label><input type="checkbox" class="boLang" value="kor" checked>한국어</label><label><input type="checkbox" class="boLang" value="eng" checked>영어</label> <label><input type="checkbox" id="boSkipText" checked> 글자가 있는 쪽은 건너뛰기</label> <label><input type="checkbox" id="boFillImages" checked> 그림 속 글자 보충</label> <span class="hint2">그림 위에 보이지 않는 글자를 겹칩니다(이 PC 안에서만 읽습니다)</span></div>
     <div data-act="markdown"><span class="pnLbl">형식</span><select id="bmFormat"><option value="md">Markdown (.md)</option><option value="txt">텍스트 (.txt)</option></select> <label><input type="checkbox" id="bmImages"> 그림을 PNG로</label></div>
   </div>
   <div class="row"><span class="pnLbl">저장 폴더</span><button id="batchDir" type="button" data-electron>폴더…</button><span id="batchDirName" class="hint2">원본과 같은 폴더</span>
@@ -1840,7 +1841,7 @@ async function openImages(images) {
     }
     for (const f of r.files) freshDocs.add(f.path);
     const scaled = [...scaledHere, ...r.files.flatMap((f) => (f.scaled || []).map((x) => `${x.name} ${x.from.join('×')} → ${x.to.join('×')}px`))];
-    if (scaled.length) toast(`큰 그림을 긴 변 ${IMAGE_MAX_SIDE.toLocaleString()}px로 줄여 넣었습니다: ${scaled.join(', ')}`, { kind: 'info', ms: 9000 });
+    if (scaled.length) toast(`큰 그림을 줄여 넣었습니다: ${scaled.join(', ')}`, { kind: 'info', ms: 9000 });
     addFiles(r.files.map((f) => f.path));
     return;
   }
@@ -1851,7 +1852,8 @@ async function decodeImageInPage(p) {
   if (!r.ok) throw new Error(`${basename(p)}을(를) 읽지 못했습니다`);
   let bmp;
   try { bmp = await createImageBitmap(await r.blob()); } catch { throw new Error(`${basename(p)}: 그림 형식을 읽을 수 없습니다`); }
-  const k = Math.min(1, IMAGE_MAX_SIDE / Math.max(bmp.width, bmp.height));
+  // Leave room for dimension rounding under decodePng's 40 MP limit.
+  const k = Math.min(1, IMAGE_MAX_SIDE / Math.max(bmp.width, bmp.height), Math.sqrt(39.98e6 / (bmp.width * bmp.height)));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   const g = c.getContext('2d');
@@ -7957,7 +7959,7 @@ function batchOptions(action) {
     case 'markdown': return { format: $('#bmFormat').value, images: $('#bmImages').checked ? 'files' : 'omit' };
     case 'docx': return { images: $('#bxDocxImages').checked ? 'embed' : 'omit', stripHeaderFooter: $('#bxDocxHf').checked };
     case 'hwpx': return { images: $('#bxHwpxImages').checked ? 'embed' : 'omit', stripHeaderFooter: $('#bxHwpxHf').checked };
-    case 'ocr': return { langs: [...document.querySelectorAll('.boLang:checked')].map((c) => c.value), skipText: $('#boSkipText').checked };
+    case 'ocr': return { langs: [...document.querySelectorAll('.boLang:checked')].map((c) => c.value), skipText: $('#boSkipText').checked, fillImages: $('#boSkipText').checked && $('#boFillImages').checked };
     default: return {};
   }
 }
@@ -8451,12 +8453,21 @@ function ocrUpdateBanner() {
   // 글자를 윤곽선(도형)으로 바꾼 쪽만 있으면 "스캔한 쪽"이 아니라 그대로 알린다 — 그림 쪽이 하나라도 섞이면 원래 문구
   const outlineOnly = pages.length && pages.every((i) => UM.scanPageInfo(pdfObjects[i], pdfPages[i]).kind === 'outline');
   $('#ocrBannerText').textContent = outlineOnly ? '글자가 도형(윤곽선)으로 그려져 있어 고를 수 없습니다 — 글자 인식(OCR)을 하면 검색·복사·편집할 수 있습니다' : '스캔한 쪽입니다 — 글자 인식(OCR)을 하면 검색·복사·편집할 수 있습니다';
+  if (pages.some((i) => ['mixed', 'partial'].includes(UM.scanPageInfo(pdfObjects[i], pdfPages[i]).kind))) {
+    $('#ocrBannerText').textContent = '그림 안에 글자가 있을 수 있습니다. 검색용 OCR로 그림 속 글자를 보충할 수 있습니다.';
+  }
   if (pages.length) $('#ocrBannerPages').textContent = pages.length === pdfPages.length ? (pdfPages.length > 1 ? ` (모든 쪽 ${pdfPages.length}쪽)` : '') : ` (${ocrPagesText(pages)}쪽)`;
 }
 function ocrAfterRender(name) { ocrHidePop(); if (cur === name) ocrUpdateBanner(); }
 
 // ---- 문서 OCR 대화상자 ----
-const ocrSyncMode = () => { $('#ocrEditNote').hidden = wdRadio('ocrMode') !== 'edit'; };
+const ocrSyncMode = () => {
+  const edit = wdRadio('ocrMode') === 'edit';
+  $('#ocrEditNote').hidden = !edit;
+  $('#ocrFillImages').disabled = edit || !$('#ocrSkipText').checked;
+};
+$('#ocrSkipText').addEventListener('change', ocrSyncMode);
+$('#boSkipText').addEventListener('change', () => { $('#boFillImages').disabled = !$('#boSkipText').checked; });
 document.querySelectorAll('input[name="ocrMode"]').forEach((r) => r.addEventListener('change', ocrSyncMode));
 async function openOcrDialog(opts = {}) {
   if (!pdfOpen()) return;
@@ -8471,6 +8482,7 @@ async function openOcrDialog(opts = {}) {
   $('#ocrLayout').value = ['page', 'table'].includes(o.layout) ? o.layout : 'auto';
   document.querySelectorAll('input[name="ocrMode"]').forEach((r) => { r.checked = r.value === mode; });
   $('#ocrSkipText').checked = o.skipText !== false;
+  $('#ocrFillImages').checked = o.fillImages !== false;
   ocrSyncMode();
   const mb = (n) => `${(n / 1048576).toFixed(1)}MB`;
   $('#ocrInfo').textContent = st.available ? `인식 엔진: ${st.engine} · 인식 데이터 ${(st.langs || []).filter((l) => l.ok).map((l) => `${l.label} ${mb(l.bytes)}`).join(', ')} — 모두 앱에 들어 있습니다`
@@ -8492,20 +8504,26 @@ $('#ocrRun').onclick = async () => {
   const layout = $('#ocrLayout').value;
   showError('#ocrError', ''); $('#ocrRun').disabled = true;
   let r;
-  try { r = await runJob('글자 인식(OCR)', (jobId) => pdfMutate('/api/pdf/ocr', { name, pages: range.idxs.map((k) => k + 1).join(','), langs, mode, skipText, layout, jobId }, { silent: true })); }
+  const fillImages = !$('#ocrFillImages').disabled && $('#ocrFillImages').checked;
+  try { r = await runJob('글자 인식(OCR)', (jobId) => pdfMutate('/api/pdf/ocr', { name, pages: range.idxs.map((k) => k + 1).join(','), langs, mode, skipText, fillImages, layout, jobId }, { silent: true })); }
   catch (error) { if (!error.cancelled) showError('#ocrError', error.message); return; }
   finally { $('#ocrRun').disabled = false; }
   if (r.cancelled) return flash('글자 인식을 취소했습니다 — 문서는 바뀌지 않았습니다', 3000);
-  saveJson('retextpdf.ocr', { langs, layout, skipText });
+  saveJson('retextpdf.ocr', { langs, layout, skipText, fillImages: $('#ocrFillImages').checked });
   if (r.ok === false) {
     const sk = (r.skipped || []).length;
     if (r.skipped?.some((p) => p.reason === '이미 보이는 글자로 바꾼 쪽')) return showError('#ocrError', '이미 보이는 글자로 바꾼 쪽은 보호됩니다. 글자 고치기에서 수정하세요.');
-    return showError('#ocrError', sk && !(r.pages || []).length ? `고른 쪽에 이미 글자가 있어 건너뛰었습니다(${sk}쪽) — 다시 읽으려면 [이미 글자가 있는 쪽은 건너뛰기]를 끄세요` : '읽을 수 있는 글자를 찾지 못했습니다');
+    return showError('#ocrError', sk && !(r.pages || []).length ? `고른 쪽에 이미 글자가 있어 건너뛰었습니다(${sk}쪽) — 다시 읽으려면 [이미 글자가 있는 쪽은 건너뛰기]를 끄세요` : '추가할 글자를 찾지 못했습니다. 글자가 보이면 영역 인식으로 해당 줄만 감싸세요.');
   }
   $('#ocrDialog').close();
   const pages = r.pages || [], words = pages.reduce((n, p) => n + p.words, 0);
   const conf = words ? Math.round(pages.reduce((n, p) => n + p.confidence * p.words, 0) / words) : 0;
-  await afterDocChange(name, `글자 인식: ${pages.length}쪽에서 낱말 ${r.words}개를 ${mode === 'edit' ? '편집 가능한 글자로 바꿨습니다' : '찾을 수 있게 했습니다'}${(r.skipped || []).length ? ` · ${r.skipped.length}쪽 건너뜀` : ''}${(r.rotated || []).length ? ` · 옆으로·거꾸로 스캔한 ${r.rotated.length}쪽을 바로 세움` : ''} (평균 신뢰도 ${conf}%)`);
+  const empty = pages.filter((p) => !p.words).length;
+  const check = pages.filter((p) => !p.words || p.confidence < 60).map((p) => p.i);
+  const recovered = pages.filter((p) => p.words && (p.recovery || p.supplemental)).length;
+  const note = (recovered ? ' · 보충·재인식 ' + recovered + '쪽' : '') +
+    (check.length ? ' · 글자가 없거나 신뢰도 60% 미만인 쪽 확인 ' + ocrPagesText(check.slice(0, 8)) + (check.length > 8 ? ' 외 ' + (check.length - 8) + '쪽' : '쪽') : '');
+  await afterDocChange(name, `글자 인식: ${pages.length - empty}쪽에서 낱말 ${r.words}개를 ${mode === 'edit' ? '편집 가능한 글자로 바꿨습니다' : '찾을 수 있게 했습니다'}${(r.skipped || []).length ? ` · ${r.skipped.length}쪽 건너뜀` : ''}${(r.rotated || []).length ? ` · 옆으로·거꾸로 스캔한 ${r.rotated.length}쪽을 바로 세움` : ''} (평균 신뢰도 ${conf}%)${note}`);
 };
 
 // ---- 영역 글자 인식: 끌어 감싼 곳만 읽어(문서는 그대로) 결과 창 → [복사] · [이 자리에 글자 넣기] 검색용·보이게 ----

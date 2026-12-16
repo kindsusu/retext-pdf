@@ -182,7 +182,7 @@
   // objs = 엔진 objects(i), page = { w, h }(쪽 크기 pt). 글자(보이는 것·투명한 것 모두)가 거의 없고(공백 빼고 20자 미만) 다음 중 하나면 글자 인식을 권한다
   //   kind 'image':   그림들이 함께 덮은 넓이(겹친 곳은 한 번)가 쪽의 절반 이상 — 한 장짜리 스캔과 쪽을 띠 그림 여러 장으로 쪼갠 PDF 모두
   //   kind 'outline': 글자 크기의 작은 도형이 많다 — 글자를 윤곽선(벡터 경로)으로 바꿔 저장한 PDF. 표 선(한쪽이 얇은 선)은 세지 않는다
-  // → { scanned, kind('image'|'outline'|null), chars, imageCover(0~1), glyphPaths }. OCR을 한 쪽은 글자가 생겨 더는 스캔한 쪽이 아니다
+  // partial은 일부만 차지한 그림, mixed는 원래 글자와 그림이 함께 있는 보충 후보. 기존 OCR은 보호한다.
   const SCAN_MAX_CHARS = 20, SCAN_MIN_COVER = 0.5, SCAN_MIN_GLYPHS = 60, UNION_MAX_RECTS = 400;
   // 사각형들의 합집합 넓이(좌표 압축: x 띠마다 y 구간을 합친다). 너무 많으면(띠 그림 수백 장) 넓이 합으로 어림한다 — 덮은 비율은 1에서 자른다
   function unionArea(rects) {
@@ -201,21 +201,44 @@
     }
     return area;
   }
+  function scanImages(list) {
+    return list.flatMap((o) => o?.scanForm?.images || (o?.type === 'image' && o.bounds && !o.watermark ? [o.bounds] : []));
+  }
+  function hasScanLayer(list) {
+    return list.some((o) => o?.ocr || (o?.type === 'text' && o.hidden && o.text?.trim()) ||
+      o?.scanForm?.incomplete || o?.scanForm?.hasText);
+  }
   function scanPageInfo(objs, page) {
     const list = Array.isArray(objs) ? objs : [];
-    const chars = list.filter((o) => o && o.type === 'text').reduce((n, o) => n + String(o.text || '').replace(/\s/g, '').length, 0);
+    const forms = list.filter((o) => o?.scanForm).map((o) => o.scanForm);
+    const text = list.filter((o) => o?.type === 'text');
+    const chars = text.reduce((n, o) => n + String(o.text || '').replace(/\s/g, '').length, 0)
+      + forms.reduce((n, f) => n + f.chars, 0);
     const W = Number(page?.w) || 0, H = Number(page?.h) || 0, area = Math.max(1, W * H);
     const box = (o) => { const b = o.bounds; return { x0: Math.min(b.x0, b.x1), y0: Math.min(b.y0, b.y1), x1: Math.max(b.x0, b.x1), y1: Math.max(b.y0, b.y1) }; };
-    const imgs = list.filter((o) => o && o.type === 'image' && o.bounds).map(box).filter((r) => r.x1 > r.x0 && r.y1 > r.y0);
+    const x = page?.ox || 0, y = page?.oy || 0, swap = page?.rotation % 2 === 1;
+    const imgs = scanImages(list).map((bounds) => box({ bounds })).map((r) => ({
+      x0: Math.max(x, r.x0), y0: Math.max(y, r.y0),
+      x1: Math.min(x + (swap ? H : W), r.x1), y1: Math.min(y + (swap ? W : H), r.y1),
+    })).filter((r) => r.x1 > r.x0 && r.y1 > r.y0);
     const cover = Math.min(1, unionArea(imgs) / area);
     // 글자 크기 도형: 높이 2pt~쪽 높이 6%, 폭 1pt~쪽 폭 30%(쪽이 돌아 있어도 되게 긴 변 기준). 가림 상자·OCR 덮개는 빼고 센다
+    let rowPaths = 0;
     const big = Math.max(W, H), glyphPaths = list.filter((o) => {
       if (!o || o.type !== 'path' || !o.bounds || o.mask || o.ocr) return false;
       const r = box(o), w = r.x1 - r.x0, h = r.y1 - r.y0;
+      // Some print drivers turn a whole word or row into one long path.
+      if (h >= 4 && h <= big * 0.05 && w >= 2.5 * h && w <= big * 0.8) rowPaths++;
       return Math.min(w, h) >= 1 && Math.max(w, h) >= 2 && h <= big * 0.06 && w <= big * 0.3;
-    }).length;
+    }).length + forms.reduce((n, f) => n + f.paths, 0);
     const few = chars < SCAN_MAX_CHARS;
-    const kind = !few ? null : cover >= SCAN_MIN_COVER ? 'image' : glyphPaths >= SCAN_MIN_GLYPHS ? 'outline' : null;
+    // Cropped scans and tiled inserts are often far smaller than the sheet.
+    const distinct = new Set(imgs.map((r) => [r.x0, r.y0, r.x1, r.y1].join(','))).size;
+    const partial = cover >= 0.12 && (distinct === imgs.length || distinct >= 3);
+    const protectedLayer = hasScanLayer(list);
+    const mixed = !few && cover >= 0.18 && chars < 450;
+    const kind = protectedLayer ? null : mixed ? 'mixed' : !few ? null : cover >= SCAN_MIN_COVER ? 'image'
+      : (glyphPaths >= SCAN_MIN_GLYPHS || (rowPaths >= 5 && glyphPaths >= 10)) ? 'outline' : partial ? 'partial' : null;
     return { scanned: !!kind, kind, chars, imageCover: Math.round(cover * 1000) / 1000, glyphPaths };
   }
 
@@ -274,7 +297,7 @@
   const api = {
     correctedOcrLines,
     DOC_EXT, IMAGE_EXT, OPEN_EXT, extOf, fileKind, kindLabel,
-    scanPageInfo, imageStacking,
+    scanPageInfo, scanImages, hasScanLayer, imageStacking,
     MAX_TABS, tabOpen, tabClose, tabMove, dropIndex, tabsToClose, tabCycle, dirtyOf,
     choseong, norm, commandScore, searchCommands,
     spreadRows, rowOf, stepPage, visiblePages, fitScale,

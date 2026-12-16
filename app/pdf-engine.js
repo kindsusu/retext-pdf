@@ -1671,6 +1671,30 @@ function openWith(P, buffer, password) {
       const r2 = (v) => Math.round(v * 100) / 100;
       try {
         const byObj = charsByObject(tp);
+        // Form XObjects can wrap an entire scanned page. Expose bounded
+        // geometry for OCR without turning their leaves into editable objects.
+        let scanBudget = 6000;
+        const scanForm = (form, parent, hint, depth) => {
+          const matrix = mxMul(matOf(form) || MX_ID, parent);
+          for (let j = 0, count = P.FPDFFormObj_CountObjects(form); j < count; j++) {
+            if (--scanBudget < 0 || depth > FORM_DEPTH) { hint.incomplete = true; return; }
+            const child = P.FPDFFormObj_GetObject(form, j);
+            if (!child) continue;
+            const type = P.FPDFPageObj_GetType(child);
+            if (type === OBJ_FORM) scanForm(child, matrix, hint, depth + 1);
+            else if (type === OBJ_TEXT) {
+              // Count embedded text but never assume it can be replaced safely.
+              hint.chars += (byObj.get(child) || []).filter((c) => !c.gen && c.u > 32).length;
+              hint.hasText = true;
+            } else if (type === OBJ_IMAGE) {
+              if (hint.images.length < 400) hint.images.push(mxBox(matrix, boundsOf(child)));
+              else hint.incomplete = true;
+            } else if (type === OBJ_PATH && hint.paths < 60) {
+              const b = mxBox(matrix, boundsOf(child)), w = b.x1 - b.x0, h = b.y1 - b.y0;
+              if (w >= 1 && h >= 1 && h <= 48 && w <= 200) hint.paths++;
+            }
+          }
+        };
         const list = [];
         for (let idx = 0; idx < n; idx++) {
           const o = P.FPDFPage_GetObject(p, idx);
@@ -1681,6 +1705,10 @@ function openWith(P, buffer, password) {
             text: null, font: null, size: null,
             bounds: null, color: [0, 0, 0, 255], mask: false,
           };
+          if (t === OBJ_FORM) {
+            item.scanForm = { images: [], chars: 0, paths: 0 };
+            scanForm(o, null, item.scanForm, 0);
+          }
           item.mask = !!findMark(o, MARK_MASK);
           if (findMark(o, MARK_PAGENUM)) item.pageNum = true; // 쪽 번호 글자(다시 매기기·지우기 대상)
           if (findMark(o, MARK_HF)) item.headerFooter = true; // 머리말·꼬리말 글자

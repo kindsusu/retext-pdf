@@ -617,25 +617,63 @@ async function ocrPage(doc, i, o, isCancelled, rect = null) {
     const unit = (p, n) => [(p[0] - o[0]) / n, (p[1] - o[1]) / n];
     if (w >= 3 && h >= 3 && h <= 72) manual = { o, u: unit(br, w), v: unit(tl, h), w, h, words: [] };
   }
-  return { i, lines, manual, layout: r.layout, text: lines.map((l) => l.text).join('\n'), confidence: r.confidence, angle: r.angle, orientation: r.orientation, words: lines.reduce((n, l) => n + l.words.length, 0), ms: r.ms };
+  return { i, lines, manual, recovery: r.recovery, layout: r.layout, text: lines.map((l) => l.text).join('\n'), confidence: r.confidence, angle: r.angle, orientation: r.orientation, words: lines.reduce((n, l) => n + l.words.length, 0), ms: r.ms };
 }
-// 여러 쪽 인식. skipText면 이미 글자가 있는 쪽(공백 빼고 20자 이상 — 전에 OCR한 쪽 포함)은 건너뛴다. step(k, 알림) → false면 취소(null)
+// For mixed pages, add search hits only inside images, clear of native text.
+// Rebase contiguous runs so the edit handles never span an excluded word.
+function imageTextOnly(result, objects) {
+  const images = uiModel.scanImages(objects);
+  const native = objects.filter((o) => o.type === 'text' && o.text?.trim()).map((o) => o.bounds);
+  const lines = [];
+  for (const l of result.lines) {
+    const point = (t, h) => l.o.map((x, j) => x + t * l.u[j] + h * l.v[j]);
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const start = run[0].t0;
+      lines.push({ ...l, o: point(start, 0), w: run[run.length - 1].t1 - start,
+        text: run.map((w) => w.text).join(' '),
+        conf: Math.round(run.reduce((n, w) => n + w.conf, 0) / run.length),
+        words: run.map((w) => ({ ...w, t0: w.t0 - start, t1: w.t1 - start })) });
+      run = [];
+    };
+    for (const w of l.words) {
+      const [x, y] = point((w.t0 + w.t1) / 2, l.h / 2);
+      const radius = l.u.map((a, j) => (Math.abs(a) * (w.t1 - w.t0) + Math.abs(l.v[j]) * l.h) / 2 + 1);
+      if (w.conf >= 55 && /[가-힣a-z0-9]/i.test(w.text) &&
+        images.some((b) => x >= b.x0 && y >= b.y0 && x <= b.x1 && y <= b.y1) &&
+        !native.some((b) => !b || (x + radius[0] >= b.x0 && x - radius[0] <= b.x1 &&
+          y + radius[1] >= b.y0 && y - radius[1] <= b.y1))) run.push(w);
+      else flush();
+    }
+    flush();
+  }
+  const words = lines.reduce((n, l) => n + l.words.length, 0);
+  const confidence = words ? Math.round(lines.reduce((n, l) => n + l.words.length * l.conf, 0) / words) : 0;
+  return { ...result, lines, words, confidence, supplemental: true, orientation: 0, text: lines.map((l) => l.text).join('\n') };
+}
+// 검색용 그림 보충은 명시적으로 켠 경우에만 글자가 있는 쪽을 읽는다.
 async function ocrDoc(doc, list, o, step, isCancelled) {
   const pages = [], skipped = [];
   for (let k = 0; k < list.length; k++) {
     const i = list[k];
     if (!(await step(k, `${i + 1}쪽 글자 인식 중 (${k + 1}/${list.length})`))) return null;
     const objects = doc.objects(i);
-    if (o.skipText) {
-      const info = uiModel.scanPageInfo(objects, doc.pageSize(i));
-      if (info.chars >= 20) { skipped.push({ i, reason: '이미 글자가 있는 쪽' }); continue; }
-    }
     if (objects.some((x) => x.ocr === 'fixed' || x.ocr === 'edit')) {
       skipped.push({ i, reason: '이미 보이는 글자로 바꾼 쪽' }); continue;
     }
+    let supplement = false;
+    if (o.skipText) {
+      const info = uiModel.scanPageInfo(objects, doc.pageSize(i));
+      supplement = o.fillImages === true && (info.kind === 'mixed' ||
+        (info.chars > 0 && ['image', 'partial'].includes(info.kind)));
+      if (!supplement && (info.chars >= 20 || uiModel.hasScanLayer(objects))) {
+        skipped.push({ i, reason: '이미 글자가 있는 쪽' }); continue;
+      }
+    }
     const r = await ocrPage(doc, i, o, isCancelled);
     if (!r) return null;
-    pages.push(r);
+    pages.push(supplement ? imageTextOnly(r, objects) : r);
   }
   return { pages, skipped };
 }
@@ -647,7 +685,7 @@ function ocrApplyPages(doc, pages, mode) {
   for (const t of rotated) doc.rotatePages([t.i], t.by);
   return { ...a, rotated };
 }
-const ocrSummary = (p) => ({ i: p.i, layout: p.layout, words: p.words, lines: p.lines.length, confidence: p.confidence, angle: p.angle, orientation: p.orientation, ms: p.ms });
+const ocrSummary = (p) => ({ i: p.i, recovery: p.recovery, supplemental: p.supplemental, layout: p.layout, words: p.words, lines: p.lines.length, confidence: p.confidence, angle: p.angle, orientation: p.orientation, ms: p.ms });
 function ocrReady() {
   const st = pdfOcr.status();
   if (!st.available) throw httpError(503, `글자 인식을 쓸 수 없습니다 — ${st.langs.find((l) => l.error)?.error || '인식 엔진 파일이 없습니다. 앱을 다시 설치하세요'}`);
@@ -732,11 +770,11 @@ async function batchOne(action, doc, bytes, o, ctx) {
     }
     case 'ocr': { // v6 Wave E2: 글자 인식 — 보이지 않는 글자 층(검색 가능). 이미 글자가 있는 쪽은 건너뛴다(skipText:false면 다시 인식)
       const list = Array.from({ length: doc.pageCount }, (_, k) => k);
-      const r = await ocrDoc(doc, list, { langs: pdfOcr.normLangs(o.langs), skipText: o.skipText !== false },
+      const r = await ocrDoc(doc, list, { langs: pdfOcr.normLangs(o.langs), skipText: o.skipText !== false, fillImages: o.fillImages === true },
         async (k, msg) => { await tick(); return ctx.report(`${k + 1}/${list.length}쪽 — ${msg}`) !== false; }, ctx.isCancelled);
       if (!r) return { cancelled: true };
       const a = r.pages.some((p) => p.lines.length) ? ocrApplyPages(doc, r.pages, 'search') : { words: 0, rotated: [] };
-      return { bytes: doc.save(), info: { words: a.words, pages: r.pages.length, skipped: r.skipped.length, rotated: a.rotated.length } };
+      return { bytes: doc.save(), info: { words: a.words, pages: r.pages.filter((p) => p.words).length, empty: r.pages.filter((p) => !p.words).length, skipped: r.skipped.length, rotated: a.rotated.length } };
     }
   }
   throw new Error(`알 수 없는 동작입니다: ${action}`);
@@ -1799,7 +1837,7 @@ const server = http.createServer(async (req, res) => {
       const job = startJob(q.jobId, 'ocr', list.length + 1);
       entry.busy = true;
       try {
-        const r = await ocrDoc(doc, list, { langs, skipText: q.skipText !== false, dpi: q.dpi, layout: q.layout },
+        const r = await ocrDoc(doc, list, { langs, skipText: q.skipText !== false, fillImages: mode === 'search' && q.fillImages === true, dpi: q.dpi, layout: q.layout },
           async (k, message) => { await tick(); return progress(job, { done: k, message }); }, () => job.cancelled);
         if (!r) return json(res, 200, { ok: false, cancelled: true, ...stacks(entry) }); // 문서는 아직 그대로다
         await tick();
@@ -2188,4 +2226,4 @@ const ready = process.env.RETEXTPDF_NO_LISTEN === '1' ? Promise.resolve(0) : new
 ready.catch((e) => console.error('server:', e.message));
 module.exports = { PORT, ready, port: () => port,
   // 자체 검사용(server.test.js): P6 C1·C3·C4 로직을 직접 부르고, server를 4848에 직접 listen해 라우트를 가짜 엔진으로 검사한다
-  _test: { server, pdfDocs, jobs, startJob, progress, endJob, jobView, snapshot, stacks, trimStacks, downsampleToTarget, UNDO_MAX, UNDO_MAX_BYTES } };
+  _test: { ocrDoc, ocrApplyPages, imageTextOnly, server, pdfDocs, jobs, startJob, progress, endJob, jobView, snapshot, stacks, trimStacks, downsampleToTarget, UNDO_MAX, UNDO_MAX_BYTES } };

@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const { segment } = require('./ocr-layout');
+const { segment, upright } = require('./ocr-layout');
 
 // 설치본(app.asar)에서는 작업 스레드·인식 데이터를 asar 밖(app.asar.unpacked)에서 읽는다 — 작업 스레드는 asar 안 파일을 못 연다
 const unpacked = (p) => p.replace(/([\\/])app\.asar(?=[\\/])/i, '$1app.asar.unpacked');
@@ -183,7 +183,25 @@ function halfGray({ g, w, h }) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = 2 * y * w + 2 * x; o[y * W + x] = (g[p] + g[p + 1] + g[p + w] + g[p + w + 1] + 2) >> 2; }
   return { g: o, w: W, h: H };
 }
-const hasInk = ({ g }) => { let n = 0; for (let i = 0; i < g.length; i += 7) if (g[i] < 128) n++; return n > 40; };
+// Work only on the grayscale copy. A pale scan may have no pixel below 128.
+function scanContrast({ g }) {
+  const hist = new Uint32Array(256);
+  let dark = 0, samples = 0;
+  for (let i = 0; i < g.length; i += 7) {
+    hist[g[i]]++;
+    if (g[i] < 128) dark++;
+    samples++;
+  }
+  if (dark > 40) return dark > samples * 0.72 ? 'dark' : 'normal';
+  let lo = 0, hi = 255, count = 0;
+  while (lo < 255 && (count += hist[lo]) <= 40) lo++;
+  count = 0;
+  while (hi > 0 && (count += hist[hi]) < samples / 3) hi--;
+  if (hi < 200 || hi - lo < 28) return 'blank';
+  const lut = Uint8ClampedArray.from(hist, (_, i) => (i - lo) * 255 / (hi - lo));
+  for (let i = 0; i < g.length; i++) g[i] = lut[g[i]];
+  return 'contrast';
+}
 
 // 줄 하나의 배경·글자 색(편집 가능한 글자로 바꿀 때 쓴다): 줄 상자 둘레(바깥 2~5px)의 중앙값 = 배경,
 // 상자 안에서 배경과 가장 다른 8% 픽셀의 평균 = 글자 색. bmp px 사각형 { x0, y0, x1, y1 }
@@ -356,7 +374,9 @@ async function recognize(bmp, opts = {}) {
   const base = toGray(bmp, rect);
   const isCancelled = opts.isCancelled || (() => false);
   const empty = { lines: [], text: '', confidence: 0, angle: 0, orientation: 0, ms: 0, langs };
-  if (!hasInk(base) && !opts.rect) return { ...empty, ms: Date.now() - t0 };
+  const contrast = scanContrast(base);
+  let recovery = contrast === 'contrast' ? contrast : null;
+  if (contrast === 'blank' && !opts.rect) return { ...empty, ms: Date.now() - t0 };
   // 1) 바로 읽기(기울기는 tesseract가 재서 바로 세운다 — rotateAuto)
   let k = 0, img = base;
   let data = await run(langs, PSM_PAGE, grayPng(img.g, img.w, img.h), { rotateAuto: true }, isCancelled);
@@ -418,6 +438,33 @@ async function recognize(bmp, opts = {}) {
     if (!strips) return null;
     if (strips.length) raw = strips;
   }
+  // Sparse labels, reversed text and screenshots may not form a paragraph.
+  // Keep the same deskewed coordinate space and reject weak photo guesses.
+  const support = (rows) => rows.flatMap((r) => r.words).reduce((n, w) =>
+    n + (w.conf >= 75 ? (w.text.match(/[가-힣a-z0-9]/gi) || []).length : 0), 0);
+  const strong = support(raw);
+  if (strong < 6 && !layout?.boxes.length && img.w * img.h <= 24e6) {
+    const factor = img.w * img.h > 16e6 ? 2 : 1;
+    const src = upright(factor === 2 ? halfGray(img) : img, th);
+    const g = contrast === 'dark' ? src.g.map((v) => 255 - v) : src.g;
+    // A failed optional worker must not discard the first pass or cancel the batch.
+    let alt;
+    try { alt = await run(langs, '11', grayPng(g, src.w, src.h), {}, isCancelled); }
+    catch { alt = { blocks: [] }; }
+    if (!alt || isCancelled()) return null;
+    const rows = linesOf(alt).map((l) => {
+      const words = joinWords(l.words.map(({ text, confidence, bbox: b }) => ({
+        text, conf: confidence,
+        bbox: { x0: factor * b.x0, x1: factor * b.x1, y0: factor * b.y0, y1: factor * b.y1 },
+      })), l.text)
+        .filter((w) => w.conf >= 55);
+      return { words, conf: l.confidence };
+    }).filter((r) => r.words.length && r.conf >= 60);
+    if (support(rows) >= strong + 5) {
+      raw = rows;
+      recovery = contrast === 'dark' ? 'inverted' : 'sparse';
+    }
+  }
   const lines = [];
   for (const r of raw) {
     const words = r.words.map((w) => ({ ...w, text: cleanText(w.text) })).filter((w) => w.text && w.conf >= MIN_WORD_CONF);
@@ -432,7 +479,7 @@ async function recognize(bmp, opts = {}) {
     lines.push(line);
   }
   const conf = lines.length ? Math.round(lines.reduce((s, l) => s + l.conf * l.words.length, 0) / lines.reduce((s, l) => s + l.words.length, 0)) : 0;
-  return { lines, layout: layout?.boxes.length ? 'table' : 'page', text: lines.map((l) => l.text).join('\n'), confidence: conf, angle: Math.round(th * 18000 / Math.PI) / 100, orientation: k * 90, ms: Date.now() - t0, langs };
+  return { lines, recovery, layout: layout?.boxes.length ? 'table' : 'page', text: lines.map((l) => l.text).join('\n'), confidence: conf, angle: Math.round(th * 18000 / Math.PI) / 100, orientation: k * 90, ms: Date.now() - t0, langs };
 }
 function clampRect(r, bmp) {
   const x = Math.max(0, Math.floor(r.x)), y = Math.max(0, Math.floor(r.y));
@@ -466,4 +513,4 @@ function toPageLines(lines, toPage) {
 }
 
 module.exports = { LANGS, DEFAULT_LANGS, DATA_DIR, WORKER_PATH, ENGINE, DATA_SOURCE, normLangs, verifyLang, status, workerOptions, recognize, toPageLines, shutdown,
-  _test: { tesseract, lastThread: () => lastSpawned, joinWords, grayPng, toGray, rotGray, unrot, halfGray, lineColors, needsKorRetry, run, pool, unpacked } };
+  _test: { tesseract, lastThread: () => lastSpawned, joinWords, scanContrast, grayPng, toGray, rotGray, unrot, halfGray, lineColors, needsKorRetry, run, pool, unpacked } };
