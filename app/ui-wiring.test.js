@@ -1492,3 +1492,11 @@ function fnBodyOf(src, sig) { const k = src.indexOf(sig); assert.ok(k >= 0, `${s
   assert.match(serverSource, /url\.pathname === '\/api\/pdf\/check' && req\.method === 'POST'[\s\S]{0,300}entry\.doc\.toggleCheck\(i, \{ x, y, glyph, size, color \}\)/, '서버 길');
   console.log('OK — 홈 [체크] 도구(버튼·상황줄·단축키·서버 길) 단언 통과');
 }
+
+// 겹친 글 상자 쌓임(2026-12-21): 양식 안내 글 위에 얹은 글상자가 위에 와야 그 상자만 잡아 옮긴다
+{
+  const d = fnBodyOf(html, 'function drawOverlay(');
+  assert.match(d, /over\.sort\(\(a, b\) => lastIdx\(a\) - lastIdx\(b\)\)\.forEach\(\(\{ box \}\) => wrap\.appendChild\(box\)\)/, '겹친 상자는 나중에 그린 글이 위');
+  assert.ok(d.indexOf('over.sort(') < d.indexOf('UM.imageStacking'), '그림 쌓임보다 먼저 정한다');
+  console.log('OK — 겹친 글 상자 쌓임 단언 통과');
+}

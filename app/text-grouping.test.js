@@ -300,6 +300,24 @@ function run(parts, y, opts = {}, x0 = 0) {
 
 console.log('OK — 합성 객체 단위 검사 ①~㉓ 통과');
 
+// --- 겹쳐 놓인 글(2026-12-21 사용자 보고): 양식 칸의 회색 안내 글 위에 얹은 글상자는 따로 상자 ---
+{
+  const T = (idx, text, x0, x1, base, size, font, color) => ({ type: 'text', idx, text, size, font, color,
+    origin: { x: x0, y: base }, bounds: { x0, y0: base - size * 0.2, x1, y1: base + size * 0.8 } });
+  const hint = T(0, '계좌번호 또는 회사명 작성', 200, 306, 150, 9, 'Gulim', [153, 153, 153, 255]);
+  const box = T(1, '주식회사 하모니렌트카', 151, 274, 150, 12, 'Malgun Gothic', [0, 0, 0, 255]);
+  const out = groupLines([hint, box], { mergeStyledRuns: true });
+  assert.strictEqual(out.length, 2, '겹친 글상자와 안내 글은 상자 둘');
+  assert.deepStrictEqual(out.map((l) => l.objs.map((o) => o.idx)).sort(), [[0], [1]], '각 상자는 제 글만');
+  // 겹치지 않고 이어 쓴 다른 모양 글은 예전처럼 한 줄(run 둘)
+  const next = T(2, '(주)', 310, 330, 150, 12, 'Malgun Gothic', [0, 0, 0, 255]);
+  assert.strictEqual(groupLines([hint, next], { mergeStyledRuns: true }).length, 1, '나란히 이은 다른 모양 글은 한 상자');
+  // 같은 글을 살짝 비켜 겹친 가짜 굵게 사본은 한 상자
+  const bold = T(3, '계좌번호 또는 회사명 작성', 200.4, 306.4, 150, 9, 'Gulim', [153, 153, 153, 255]);
+  assert.strictEqual(groupLines([hint, bold], { mergeStyledRuns: true }).length, 1, '가짜 굵게 사본은 한 상자');
+  console.log('OK — 겹쳐 놓인 글은 따로 상자');
+}
+
 // --- 통합 검사: 저장소 표본 PDF ---
 (async () => {
   const samplePath = path.join(WS, 'sample.pdf');
