@@ -40,6 +40,9 @@ const SIZE_DIFF_MAX = 0.6;
 const SMALLCAPS_ADJ_EM = 0.2, SMALLCAPS_MIN_RATIO = 0.6;
 // 색 차이: 채널마다 이 값 이하면 같은 색(엑셀 "자동" 검정 0.02 = 5/255)
 const COLOR_TOL = 16;
+// 겹쳐 놓인 글: 앞 조각 끝보다 이만큼(em) 넘게 앞에서 시작하는 조각은 같은 줄의 다음 글자가 아니라 위에 얹은 다른 글이다
+// (양식 칸의 회색 안내 글 위에 넣은 글상자 — 한 상자로 묶여 글상자만 옮길 수 없었다, 2026-12-21 사용자 보고). 글리프 겹침·첨자는 1em 안쪽
+const OVERLAP_BREAK_EM = 1.0;
 // 공백 글자가 없는 줄(낱말 사이를 틈으로만 띄우는 PDF)에서 줄을 잇는 틈 상한(em). 1.5em까지 잇는다
 const LINE_GAP_MAX_EM = 1.5;
 // 공백 글자가 있는 줄에서 공백 없는 틈이 그 줄의 보통 글자 간격(중앙값)보다 이 값(em) 넘게 넓으면 칸 경계(입력 칸·여백으로 띄운 두 번째 칸).
@@ -316,6 +319,8 @@ function decideJoin(row, a, b, gap, nonText, box) {
   // A raster rule isn't a PDF path. Keep the OCR strip boundary for
   // selection/copy, even when neighbouring cells share one baseline.
   if ((a.ocr || b.ocr) && (!a.ocrLine || a.ocrLine !== b.ocrLine)) return { join: false, reason: 'field' };
+  // 같은 글을 살짝 비켜 겹친 가짜 굵게 사본은 한 상자로 둔다(고칠 때 함께 지워져야 한다)
+  if (g < -OVERLAP_BREAK_EM && (a.text || '').trim() !== (b.text || '').trim()) return { join: false, reason: 'overlap' };
   const sameHidden = !!a.hidden === !!b.hidden;
   const sameColor = [0, 1, 2].every((k) => Math.abs((a.color?.[k] ?? 0) - (b.color?.[k] ?? 0)) <= COLOR_TOL); // 알파 제외
   const smallCaps = sameFont && !ws && g <= SMALLCAPS_ADJ_EM && Math.min(ga.size, gb.size) >= SMALLCAPS_MIN_RATIO * Math.max(ga.size, gb.size);

@@ -2941,6 +2941,14 @@ function drawOverlay(wrap, i, objs, page) {
     wrap.appendChild(box);
     return { line, box };
   });
+  // 겹친 글 상자(양식 안내 글 위에 얹은 글상자 등): 나중에 그린 글의 상자가 위에 와야 누른 곳에 보이는 글이 잡힌다.
+  // 상자는 읽기 순서로 붙어서, 위쪽 줄로 읽힌 글상자가 뒤 안내 글 상자 밑에 깔렸다(2026-12-21)
+  if (lines.length <= 3000) {
+    const lastIdx = (x) => Math.max(...x.line.objs.map((o) => o.idx));
+    const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const over = lines.filter((a) => lines.some((b) => b !== a && hit(a.line.bounds, b.line.bounds)));
+    over.sort((a, b) => lastIdx(a) - lastIdx(b)).forEach(({ box }) => wrap.appendChild(box));
+  }
   // K: 가림 상자(mask:true) — 점선 테두리, 드래그로 이동, 클릭으로 선택
   const masks = objs.filter((o) => o.mask && o.bounds).map((o) => {
     const b = o.bounds, box = document.createElement('div'), s = pdfToScreen(page, b);
