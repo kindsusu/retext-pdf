@@ -27,6 +27,13 @@ Requirements: Windows 10 or 11 (x64), about 400 MB of disk space. No account or 
 
 **First launch and SmartScreen (Releases installers only).** The Releases builds are not code-signed, so Windows may show "Windows protected your PC". Check that the file came from this repository's Releases page, then choose **More info → Run anyway**. Alternatively, right-click the downloaded file → **Properties** → tick **Unblock** → OK. Do not turn off Microsoft Defender to get past the warning.
 
+## Fixed in 6.4.1
+
+- **Redaction** removes only the selected characters and leaves their neighbours in place. Single words on slanted lines can be redacted, and area redaction covers only the rectangle you drag. Some PDFs carry hidden replacement text (ActualText) that kept redacted words readable; it is now removed too. If you redacted files with an earlier version, check whether the redacted words can still be found by search.
+- **Selection and boxes.** Where texts overlap, the character on top is selected. Dragging one cell of a table row stored as a single text object moves only that cell, and a text box placed over existing text moves on its own.
+
+[6.4.1 release notes](https://github.com/kindsusu/retext-pdf/releases/tag/v6.4.1)
+
 ## What's new in 6.4
 
 - **Supplement text in images** (그림 속 글자 보충) adds searchable words inside large images on mixed pages, avoiding existing text. Available for documents and batch OCR. Pages with existing OCR or text inside forms are skipped by default.
