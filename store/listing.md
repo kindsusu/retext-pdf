@@ -1,6 +1,6 @@
 # Microsoft Store 제출서 문안 (Partner Center에 붙여 넣을 내용)
 
-작성 2026-10-02(2026-10-03 AI 기능 제거·앱 이름 변경 반영, 2026-10-14 5.0.0 기능 반영, 2026-10-15 5.1.0 기능 반영, 2026-10-15 6.0.0 기능 반영, 2026-10-16 6.1.0 기능 반영, 2026-10-26 6.1.1 반영, 2026-11-09 6.1.2 반영, 2026-12-07 6.1.3·6.1.4·6.2.0 반영, 2026-12-16 6.3.0 반영) · 기준 버전 6.3.0 · 언어: 한국어(ko-KR), 영어(en-US)
+작성 2026-10-02(2026-10-03 AI 기능 제거·앱 이름 변경 반영, 2026-10-14 5.0.0 기능 반영, 2026-10-15 5.1.0 기능 반영, 2026-10-15 6.0.0 기능 반영, 2026-10-16 6.1.0 기능 반영, 2026-10-26 6.1.1 반영, 2026-11-09 6.1.2 반영, 2026-12-07 6.1.3·6.1.4·6.2.0 반영, 2026-12-16 6.3.0 반영, 2026-12-22 6.4.1 반영) · 기준 버전 6.4.1 · 언어: 한국어(ko-KR), 영어(en-US)
 
 ## 기본 정보
 
@@ -90,17 +90,15 @@ Apache License 2.0 오픈소스로, 개인·업무·상업 용도 모두 무료�
 19. Markdown 편집과 실시간 미리보기, 텍스트(.txt) 편집(인코딩 유지), 그림을 PDF로 열기·여러 그림 합치기
 20. 문서는 PC 안에서만 처리, 데이터 수집 없음, 거의 모든 편집 실행 취소
 
-### 이 버전의 새로운 기능 (6.3.0)
+### 이 버전의 새로운 기능 (6.4.1)
 
+6.4.1: 가리기가 고른 글자만 지우고 옆 글자는 제자리에 둡니다. 겹친 글자 선택, 표 칸과 글상자 따로 옮기기도 고쳤습니다.
+6.4.1 보안 안내: 일부 PDF는 가린 낱말이 숨은 대체 글에 남아 검색될 수 있었습니다. 이전 버전으로 가린 파일에서 그 낱말을 검색해 보고, 나오면 원본을 다시 가려 주세요.
+6.4.0: 글자와 그림이 섞인 쪽에서 그림 속 글자를 검색용으로 보충하고, 흐린 스캔을 더 잘 읽습니다.
 6.3.0: 스캔한 표의 칸과 줄을 나눠 읽습니다. 원본 그림을 유지하며 인식 오류만 고치거나, 선택한 낱말만 다시 그릴 수 있습니다. 영역 인식 결과도 직접 교정할 수 있습니다.
 6.2.0: 홈 [체크] 도구 — 양식 칸을 누르면 그 자리에 ✔·✓가 찍히고, 다시 누르면 지워집니다. 모양·크기·색을 고를 수 있습니다.
 6.1.4: 글자 인식한 스캔 쪽에서 영역 가리기가 끈 영역보다 넓게 가려지던 문제와, 글자 고치기로 누르면 스캔 그림이 잡히던 문제를 고쳤습니다.
 6.1.3: 이름에 한글이 든 PDF를 더블클릭해 앱을 열면 PDF가 열리지 않던 문제를 고쳤습니다.
-텍스트 파일 열기: .txt를 미리보기 없는 편집 칸으로 엽니다. 인코딩(UTF-8·UTF-16·한국어 CP949)을 알아보고, 저장할 때 같은 인코딩과 줄바꿈으로 씁니다. .markdown도 .md처럼 엽니다.
-그림을 PDF로 열기: PNG·JPG·WebP·GIF(첫 장면)·BMP를 한 쪽짜리 PDF로 열고, 여러 장을 한 PDF로 합칠 수 있습니다. 그다음 가리기·글자 인식·서명·저장을 그대로 씁니다.
-연결 프로그램: Markdown·텍스트·그림 파일의 "연결 프로그램" 목록에 Retext PDF가 나옵니다. 기본 앱은 바꾸지 않습니다.
-개선: 앱 크기를 줄이고 안정성을 높였습니다.
-한계: 텍스트·Markdown 편집 칸에는 찾아 바꾸기와 맞춤법 검사가 없습니다.
 6.0.0: 쪽 위에서 바로 고치기, 맞춤법 검사, 글자 인식(OCR), Word·한글 내보내기, 두 PDF 비교, 일괄 처리, 양식 채우기, 문서 탭, 어두운 테마.
 5.1.0 보안 안내: 4.0.1~5.0.0에서 사각형 가리기로 가린 파일은 다시 열어 같은 자리를 가려 주세요.
 
@@ -155,17 +153,15 @@ Open source under the Apache License 2.0, free for personal, work and commercial
 19. Markdown editing with live preview, plain-text (.txt) editing that keeps the encoding, and images opened or merged as a PDF
 20. Documents stay on your PC with no data collection, and almost every edit can be undone
 
-### What's new in this version (6.3.0)
+### What's new in this version (6.4.1)
 
+6.4.1: Redaction removes only the characters you select and leaves the rest in place. Also fixed: selecting overlapping text, and moving a single table cell or text box.
+6.4.1 security note: in some PDFs, redacted words stayed searchable in hidden replacement text. Search for those words in files you redacted earlier. If they appear, redact the original again.
+6.4.0: OCR can add searchable words inside images on mixed pages and reads faint scans better.
 6.3.0: OCR separates table cells and rows. Correct recognition errors without changing the scan, redraw a single word or review regional OCR before applying it.
 6.2.0: New Check tool on the Home tab: click a form box to place a ✔ or ✓ there, click it again to remove it, and pick the shape, size and color.
 6.1.4: On scanned pages after OCR, redacting an area no longer covers more than the area, and Edit text no longer grabs the scan image.
 6.1.3: Fixed PDFs failing to open when the app was started from a PDF whose path contains Korean characters.
-Open text files: .txt opens in a plain editor. The encoding (UTF-8, UTF-16 or Korean CP949) is detected, and saving keeps the same encoding and line endings. .markdown opens like .md.
-Open images as a PDF: PNG, JPG, WebP, GIF (first frame) and BMP open as a one-page PDF, and several images can be merged into one PDF. Then redact, run OCR, sign or save it like any PDF.
-Open with: Retext PDF appears in the Windows "Open with" list for Markdown, text and image files. Your default apps are not changed.
-Improved: a smaller app and better reliability.
-Limits: find and replace and spell check are not available in the text and Markdown editor.
 6.0.0: edit text on the page, spell check, OCR, Word and Hangul export, PDF compare, batch processing, form filling, document tabs and dark theme.
 5.1.0 security note: if you used rectangle redaction in 4.0.1 to 5.0.0, open those files again and redact the same areas.
 
