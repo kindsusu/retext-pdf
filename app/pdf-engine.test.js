@@ -225,7 +225,7 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     const r = d.redact(0, 5, from, from + 5);
     console.log('redact', JSON.stringify(r));
     assert.strictEqual(r.ok, true);
-    assert.strictEqual(r.inserted, 6);
+    assert.strictEqual(r.inserted, -1, '객체를 쪼개지 않고 글자만 뺀다');
     assert.strictEqual(r.rects.length, 1);
 
     // K: redact가 얹은 사각형(마지막 객체)도 addRect를 거치므로 mask:true여야 함
@@ -238,14 +238,14 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     assert.ok(pt.includes('; nothing at all'), '뒷부분 유지');
 
     const objs = d.objects(0);
-    assert.strictEqual(objs[5].text, '1. Editing is ');
-    assert.strictEqual(objs[6].text, '; nothing at all leaves your computer.');
+    assert.match(objs[5].text, /^1\. Editing is ; nothing at all leaves your computer\.$/);
+    assert.strictEqual(objs.length, objsAfterRedact.length);
 
-    // 뒷부분이 원래 자리에 남았는지 (상자 기준 이동이라 lsb 차이만큼만 어긋난다)
-    const suffixBoxes = d.charBoxes(0, 6);
+    // 뒷부분이 원래 자리에 남았는지 (자간·커닝까지 그대로)
+    const suffixBoxes = d.charBoxes(0, 5).slice(objs[5].text.indexOf(';'));
     const err = suffixBoxes[0].x0 - boxesBefore[from + 5].x0;
     console.log('suffix 위치 오차', err.toFixed(3), 'pt');
-    assert.ok(Math.abs(err) < 0.5, `뒷부분이 0.5pt 안에서 제자리 (실제 ${err})`);
+    assert.ok(Math.abs(err) < 0.02, `뒷부분이 0.02pt 안에서 제자리 (실제 ${err})`);
     assert.ok(Math.abs(suffixBoxes[0].y0 - boxesBefore[from + 5].y0) < 0.01, '세로 위치 유지');
 
     // 픽셀: 사각형 영역은 거의 전부 검고, 뒷부분 영역에는 글자 픽셀이 남아 있다
@@ -816,7 +816,7 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     assert.deepStrictEqual(before.map((o) => o.text), ['SECRET keep', ''], '사본은 텍스트 페이지에서 중복으로 빠진다');
     assert.strictEqual(d.charBoxes(0, 1).length, 0);
     const r = d.redact(0, 0, 0, 6);
-    assert.ok(r.ok && r.rects.length === 1 && r.inserted === 1 && r.twins === 1, `사본 포함 가리기: ${JSON.stringify(r)}`);
+    assert.ok(r.ok && r.rects.length === 1 && r.inserted === -1 && r.twins === 1, `사본 포함 가리기: ${JSON.stringify(r)}`);
     assert.ok(!d.pageText(0).includes('SECRET'));
     const re = await open(d.save()); d.close();
     const pt = re.pageText(0);
@@ -824,14 +824,15 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     assert.ok(pt.includes('keep'), '뒷부분은 남는다');
     re.close();
     // 그림자가 대상보다 앞 인덱스에 있고 사이에 다른 객체가 끼어 중복으로 안 빠지면(둘 다 같은 텍스트로 읽힘):
-    // 대상보다 앞 인덱스는 밀리지 않고, inserted는 대상의 뒷부분을 가리킨다
+    // 사본에서도 같은 글자만 빠지고 객체 번호는 하나도 밀리지 않는다
     const mid = [0, 1, 2, 3, 4].map((k) => `BT /F1 12 Tf 50 ${100 + k * 14} Td (other${k}) Tj ET`).join('\n');
     const d2 = await open(mkPdf({ content: `BT /F1 12 Tf 51 299.5 Td (SECRET keep) Tj ET\n${mid}\nBT /F1 12 Tf 50 300 Td (SECRET keep) Tj ET` }));
     assert.deepStrictEqual([d2.objects(0)[0].text, d2.objects(0)[6].text], ['SECRET keep', 'SECRET keep'], '둘 다 읽히는 그림자');
     const r2 = d2.redact(0, 6, 0, 6, [0, 0, 0, 255]);
-    assert.ok(r2.ok && r2.twins === 1 && r2.inserted === 8, `앞쪽 사본: ${JSON.stringify(r2)}`);
-    const o2 = d2.objects(0).map((o) => o.text); // 두 뒷부분은 이제 붙어 있어 뒤 것이 중복('')으로 빠진다
-    assert.deepStrictEqual(o2.slice(0, 9), [' ', 'other0', 'other1', 'other2', 'other3', 'other4', ' ', 'keep', ''], '대상보다 앞 인덱스 그대로, 사본 뒷부분은 대상 뒷부분 아래(z)');
+    assert.ok(r2.ok && r2.twins === 1 && r2.inserted === -1, `앞쪽 사본: ${JSON.stringify(r2)}`);
+    const o2 = d2.objects(0).map((o) => (o.text || '').trim());
+    assert.deepStrictEqual(o2.slice(1, 6), ['other0', 'other1', 'other2', 'other3', 'other4'], '번호 그대로');
+    assert.ok([o2[0], o2[6]].includes('keep') && [o2[0], o2[6]].every((t) => t === 'keep' || t === ''), `두 겹 모두 뒷부분만: ${JSON.stringify(o2)}`);
     const re2 = await open(d2.save()); d2.close();
     assert.ok(!re2.pageText(0).includes('SECRET'), '저장 뒤 앞쪽 사본에서도 지운 글자 없음');
     re2.close();
@@ -844,12 +845,12 @@ const mkPdf = ({ content, w = 400, h = 400, pageExtra = '' }) => {
     d.setGroup(0, [0], 'gTest');
     const r = d.redact(0, 0, 0, 6);
     assert.ok(r.ok, JSON.stringify(r));
-    const suf = d.objects(0)[r.inserted];
-    assert.strictEqual(suf.text, 'keep');
+    const suf = d.objects(0)[0];
+    assert.strictEqual(suf.text.trim(), 'keep');
     assert.strictEqual(suf.renderMode, 3, '투명 OCR 글자의 뒷부분은 계속 투명');
     assert.strictEqual(suf.group, 'gTest', '그룹 마크 유지');
     const re = await open(d.save()); d.close();
-    const suf2 = re.objects(0).find((o) => o.text === 'keep');
+    const suf2 = re.objects(0).find((o) => (o.text || '').trim() === 'keep');
     assert.ok(suf2 && suf2.renderMode === 3 && suf2.hidden, '저장·재열기 뒤에도 투명');
     re.close();
     console.log('redact 뒷부분 스타일 유지 OK');

@@ -53,6 +53,10 @@ const SPACE_RUN_BREAK = 3;
 // 공백 1~2개가 든 틈: 그 줄의 다른 공백 틈 중앙값 × WS_GAP_FACTOR 또는 WS_GAP_MIN_LIMIT_EM 중 큰 값까지 잇는다.
 // 양쪽 맞춤 줄은 모든 낱말 틈이 고르게 넓어(02: 1~5em) 이어지고, 혼자 튀는 넓은 틈(단 사이·표 칸 + 뒤 공백)은 나뉜다
 const WS_GAP_FACTOR = 1.5, WS_GAP_MIN_LIMIT_EM = 1.5;
+// 한 객체 안에서 위치만 건너뛴 틈(파일에 공백 글자가 없고 PDFium이 끼운 공백 — objects()의 gen)이 이보다 넓으면 낱말 사이가 아니라 칸 사이다.
+// 칸이 셋 이상인 표 한 행을 객체 하나로 그리면 틈의 중앙값도 커서 9em 틈도 한 상자로 묶였다(2026-12-22 감사). 진짜 공백이 든 양쪽 맞춤 줄에는 쓰지 않는다
+const JUMP_GAP_CAP_EM = 2.5;
+const jumped = (a, b) => !!a.partOf && a.partOf === b.partOf && (a.partOf.gen || []).includes(b.partFrom - 1);
 // 단·표 칸 사이 빈 띠: 공백 없는 틈이 그 줄의 보통 간격보다 GUTTER_OUTLIER_EM 넘게 넓고(공백 있는 줄은 GUTTER_MIN_EM,
 // 공백 없는 줄은 GUTTER_MIN_EM_NOSPACE 이상), 바로 위·아래 줄(줄 간격 GUTTER_PITCH_EM 이내)에도 같은 자리에 GUTTER_OVERLAP_EM 이상
 // 겹치는 빈 틈이 있으면 잇지 않는다(08b 단 간격 0.4em, 09b 테두리 없는 표 0.45em).
@@ -333,7 +337,7 @@ function decideJoin(row, a, b, gap, nonText, box) {
   else if (ws >= SPACE_RUN_BREAK) { ok = false; reason = 'spaces'; }
   else if (ws > 0) {
     const others = st.wsGaps.filter((x) => x !== gap && x.seg === gap.seg).map((x) => x.g);
-    ok = g <= Math.max(WS_GAP_MIN_LIMIT_EM, WS_GAP_FACTOR * median(others));
+    ok = g <= Math.max(WS_GAP_MIN_LIMIT_EM, WS_GAP_FACTOR * median(others)) && !(g > JUMP_GAP_CAP_EM && jumped(a, b));
   } else {
     ok = st.explicit ? g <= st.L + FIELD_GAP_EM : g <= LINE_GAP_MAX_EM;
     if (ok && g >= (st.explicit ? GUTTER_MIN_EM : GUTTER_MIN_EM_NOSPACE) && g > st.L + GUTTER_OUTLIER_EM && gutterAligned(row, gap.u0, gap.u1, em)) { ok = false; reason = 'gutter'; }
@@ -465,16 +469,20 @@ function readingOrder(units) {
 // 판정 결과 다시 이어지면(낱말 사이 틈이었다) finishBox가 원래 객체로 되돌리므로 보통 줄은 예전과 똑같다.
 // 소비 코드: 가리기 위치(index.html mapRangeToParts)는 partFrom만큼 더하고, 편집은 /api/pdf/edit-runs가 그 자리에서 객체를 실제로 가른다
 const PART_SPLIT_EM = 1.0;
-function splitParts(o) {
+// 가림 상자(masks)가 글자 사이를 덮은 자리도 나눈다 — 가리기는 객체를 쪼개지 않고 글자만 빼므로(남은 글자 자리 보존), 가린 자리 표시(■)는 여기서 부분 사이에 생긴다
+function splitParts(o, masks = []) {
   const t = o.text || '';
-  if (o.hidden || !o.matrix || !Array.isArray(o.glyphs) || o.glyphs.length !== t.length || t.length < 2) return [o];
+  const near = masks.filter((k) => k.bounds.x0 < o.bounds.x1 && k.bounds.x1 > o.bounds.x0 && k.bounds.y0 < o.bounds.y1 && k.bounds.y1 > o.bounds.y0);
+  if ((o.hidden && !near.length) || !o.matrix || !Array.isArray(o.glyphs) || o.glyphs.length !== t.length || t.length < 2) return [o];
   const g = geomOf(o);
   if (Math.abs(g.theta) > ANGLE_EPS_DEG) return [o];
   const cuts = [];
   let last = -1;
   g.glyphs.forEach((x, k) => {
     if (x.ws || x.zw) return;
-    if (last >= 0 && (x.u0 - g.glyphs[last].u1) / g.size >= PART_SPLIT_EM) cuts.push(k);
+    const e = last >= 0 ? g.glyphs[last].u1 : 0, c = (e + x.u0) / 2;
+    if (last >= 0 && ((!o.hidden && (x.u0 - e) / g.size >= PART_SPLIT_EM)
+      || (x.u0 - e > 0.3 && near.some((k) => c > k.bounds.x0 && c < k.bounds.x1 && k.bounds.x0 > e - 1 && k.bounds.x1 < x.u0 + 1)))) cuts.push(k);
     last = k;
   });
   if (!cuts.length) return [o];
@@ -495,7 +503,7 @@ function rejoinParts(members, seps) {
   const m2 = [members[0]], s2 = [];
   for (let k = 1; k < members.length; k++) {
     const p = m2[m2.length - 1], q = members[k];
-    if (p.partOf && q.partOf === p.partOf && p.partFrom + p.text.length === q.partFrom) { m2[m2.length - 1] = partOf(p.partOf, p.partFrom, q.partFrom + q.text.length); continue; }
+    if (p.partOf && q.partOf === p.partOf && !/■/.test(seps[k - 1]) && p.partFrom + p.text.length === q.partFrom) { m2[m2.length - 1] = partOf(p.partOf, p.partFrom, q.partFrom + q.text.length); continue; }
     m2.push(q); s2.push(seps[k - 1]);
   }
   return { members: m2, seps: s2 };
@@ -549,6 +557,7 @@ function groupParagraphs(boxes) {
 function groupLines(objs, opts = {}) {
   const texts = objs.filter((o) => o.type === 'text' && o.bounds);
   const nonText = objs.filter((o) => o.type !== 'text' && o.bounds); // 세로 괘선·가림 상자 판정용
+  const masks = nonText.filter((o) => o.mask);
   const grouped = new Map(), ungrouped = [], singles = [];
   for (const o of texts) {
     if (opts.ocrWords && o.ocr && !o.group) {
@@ -556,7 +565,7 @@ function groupLines(objs, opts = {}) {
       continue;
     }
     if (o.group) { if (!grouped.has(o.group)) grouped.set(o.group, []); grouped.get(o.group).push(o); }
-    else ungrouped.push(...splitParts(o)); // 객체 안 큰 점프(15d)는 부분으로 나눠 판정한다
+    else ungrouped.push(...splitParts(o, masks)); // 객체 안 큰 점프(15d)는 부분으로 나눠 판정한다
   }
   const units = []; // 읽기 순서를 매길 단위: { boxes, seps, bounds }
   for (const [gid, members] of grouped) { const b = buildGroupBox(members, gid); units.push({ boxes: [b], seps: [], bounds: b.bounds }); }

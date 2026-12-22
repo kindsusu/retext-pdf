@@ -473,6 +473,9 @@ function defaultAuthor() {
 // 실측 2026-10-14: 이 세션에서 만든 주석을 지우면 /Annots에서는 빠져도 PDFium 저장본에 주석 사전(메모 글 포함)이 고아 객체로 그대로 쓰였다
 // (파일에서 읽어 온 주석은 지우면 저장본에 남지 않는다). 세션 중 바꿔 넣은 그림의 옛 스트림도 같은 처지다.
 // 그래서 진짜 가리기(개인정보·영역)·주석 지우기·숨은 데이터 지우기 뒤에는 이것을 부른다. 실패하면 false(문서는 그대로 — 가린 결과는 화면·글자에서 이미 유효)
+// 상자가 객체의 일부 글자만 담으면(표 한 행을 글자 객체 하나로 그린 PDF) 그 글자만 새 객체로 떼어 다룬다 — 안 그러면 옆 칸까지 함께 움직이고 묶인다.
+// parts: [{ idx, from?, to? }](화면이 부분 상자일 때만 보낸다). 반환 { ok, idxs } | { ok:false, reason }
+const boxObjs = (doc, i, idxs, parts) => (Array.isArray(parts) && parts.length ? doc.detachParts(i, parts) : { ok: true, idxs });
 async function compactDoc(entry) {
   // v6: dedupe 'streams' — 양식 가리기가 배치마다 복사한 글꼴 파일·같은 스트림을 하나로(pdf-rewrite writePdf)
   try { await swapDoc(entry, pdfRewrite.writePdf(pdfRewrite.parsePdf(entry.doc.save()), { dedupe: 'streams' })); return true; }
@@ -1329,9 +1332,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: r.count > 0, count: r.count, pages: r.pages, skipped: r.skipped, reloadAll: !target && r.pages.length > 1, ...stacks(entry) });
     }
     if (url.pathname === '/api/pdf/group' && req.method === 'POST') { // 상자 묶기(id 생략→새 그룹) / 풀기(id:null)
-      const { name, i, idxs, id } = await readJson(req);
+      const { name, i, idxs, id, parts } = await readJson(req);
       const entry = await getEditableDoc(name);
-      const r = await mutate(entry, i, () => entry.doc.setGroup(i, idxs, id === undefined ? undefined : id));
+      const r = await mutate(entry, i, () => { const c = boxObjs(entry.doc, i, idxs, parts); return c.ok ? entry.doc.setGroup(i, c.idxs, id === undefined ? undefined : id) : c; });
       return json(res, 200, { ...r, ...stacks(entry) });
     }
     if (url.pathname === '/api/pdf/fit' && req.method === 'POST') { // 폭 맞춤 편집: wrap(줄바꿈) / shrink(축소) / none
@@ -1351,9 +1354,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, doc.charBoxes(+url.searchParams.get('i'), +url.searchParams.get('idx')));
     }
     if (url.pathname === '/api/pdf/move' && req.method === 'POST') {
-      const { name, i, idxs, dx, dy } = await readJson(req);
+      const { name, i, idxs, dx, dy, parts } = await readJson(req);
       const entry = await getEditableDoc(name);
-      const r = await mutate(entry, i, () => { const m = entry.doc.move(i, idxs, dx, dy); if (m.ok) syncDecoAfter(entry.doc, i, {}); return m; }); // 밑줄·취소선 선도 글자를 따라간다(v6)
+      const r = await mutate(entry, i, () => {
+        const c = boxObjs(entry.doc, i, idxs, parts); if (!c.ok) return c;
+        const m = entry.doc.move(i, c.idxs, dx, dy); if (m.ok) syncDecoAfter(entry.doc, i, {}); return { ...m, idxs: c.idxs };
+      }); // 밑줄·취소선 선도 글자를 따라간다(v6)
       return json(res, 200, { ...r, ...stacks(entry) });
     }
     if (url.pathname === '/api/pdf/rect' && req.method === 'POST') {

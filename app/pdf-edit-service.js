@@ -114,6 +114,14 @@ function mergeLineCovers(covers) {
     const r = g.rect;
     g.rect = { x0: Math.min(r.x0, rect.x0), y0: Math.min(r.y0, rect.y0), x1: Math.max(r.x1, rect.x1), y1: Math.max(r.y1, rect.y1) };
   }
+  // 같은 기준선에서 맞닿은 크기 다른 글자(작은 대문자 등)는 한 덮개로 — 따로 그리면 높이가 계단처럼 어긋난다
+  lines.sort((a, b) => a.rect.x0 - b.rect.x0);
+  for (let k = 0; k < lines.length; k++) for (let j = k + 1; j < lines.length; j++) {
+    const a = lines[k], b = lines[j], em = Math.max(a.em, b.em);
+    if (Math.abs(a.y - b.y) > 0.2 * em || Math.min(a.em, b.em) < 0.6 * em || b.rect.x0 - a.rect.x1 > 0.3 * em || a.rect.x0 - b.rect.x1 > 0.3 * em) continue;
+    a.rect = { x0: Math.min(a.rect.x0, b.rect.x0), y0: Math.min(a.rect.y0, b.rect.y0), x1: Math.max(a.rect.x1, b.rect.x1), y1: Math.max(a.rect.y1, b.rect.y1) };
+    a.em = em; lines.splice(j--, 1);
+  }
   return [...lines.map((g) => g.rect), ...loose];
 }
 
@@ -123,9 +131,12 @@ function mergeLineCovers(covers) {
 // 줄 높이는 가로 줄(엔진 lineBand)과 같은 규칙: 기준선 −0.25em ~ +0.85em, 글자 잉크가 그보다 넓으면(쪽 축 상자를 글자 방향으로 잰 값, 0.15em까지) 넓힌다.
 // 글자 방향 좌표: u = x·cos + y·sin(진행), v = −x·sin + y·cos(기준선 높이). o: objects() 항목(글자를 지우기 전). 못 재면 null
 const TILT_PAD = 0.5;
-function tiltCover(o) {
-  const m = o?.matrix, t = o?.text || '', g = o?.glyphs;
-  if (!m || !g || g.length !== t.length || !t.trim()) return null;
+// from·to: 그 글자들만큼만(옆 글자는 남으므로 진행 방향으로는 글자 폭까지만 — 기울임·잉크 여유를 두지 않는다)
+function tiltCover(o, from = 0, to = Infinity) {
+  const m = o?.matrix, all = o?.text || '', part = from > 0 || to < all.length;
+  if (!m || !o.glyphs || o.glyphs.length !== all.length) return null;
+  const t = all.slice(from, to), g = o.glyphs.slice(from, to);
+  if (!t.trim()) return null;
   const len = Math.hypot(m[0], m[1]);
   if (!(len > 0)) return null;
   const cos = m[0] / len, sin = m[1] / len, U = (x, y) => x * cos + y * sin, V = (x, y) => -x * sin + y * cos;
@@ -136,12 +147,12 @@ function tiltCover(o) {
   const v = V(ink[0][0], ink[0][1]);
   let u0 = Math.min(...ink.map((q) => U(q[0], q[1]))), u1 = Math.max(...ink.map((q) => U(q[0], q[1]) + q[2]));
   const lo = -0.25 * size, hi = 0.85 * size;
-  u0 += Math.min(0, lo * uc, hi * uc); u1 += Math.max(0, lo * uc, hi * uc);
+  if (!part) { u0 += Math.min(0, lo * uc, hi * uc); u1 += Math.max(0, lo * uc, hi * uc); }
   let v0 = Math.min(v + lo * vc, v + hi * vc), v1 = Math.max(v + lo * vc, v + hi * vc);
   if (o.bounds) { // 잉크가 줄 높이·진행 폭 밖으로 나온 만큼(90° 단위 회전이면 정확, 그 밖에는 0.15em까지만)
     const b = o.bounds, cs = [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]];
     const bu = cs.map(([x, y]) => U(x, y)), bv = cs.map(([x, y]) => V(x, y)), lim = 0.15 * em;
-    u0 = Math.min(u0, Math.max(Math.min(...bu), u0 - lim)); u1 = Math.max(u1, Math.min(Math.max(...bu), u1 + lim));
+    if (!part) u0 = Math.min(u0, Math.max(Math.min(...bu), u0 - lim)); if (!part) u1 = Math.max(u1, Math.min(Math.max(...bu), u1 + lim));
     v0 = Math.min(v0, Math.max(Math.min(...bv), v0 - lim)); v1 = Math.max(v1, Math.min(Math.max(...bv), v1 + lim));
   }
   return { theta: Math.atan2(sin, cos) * 180 / Math.PI, cos, sin, v, em, u0, u1, v0, v1, flat: Math.abs(sin) < 1e-3 && cos > 0 };
@@ -174,15 +185,38 @@ function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lin
   let cut = 0;
   const colFor = (b) => (color === 'auto' ? doc.sampleColor(i, b) : (color || [0, 0, 0, 255])); // 'auto' = 그 자리 배경색
   // redact가 idx+1에 새 텍스트 객체를 끼워넣어 뒤 인덱스를 밀어내므로, 앞 인덱스가 안 밀리도록 뒤에서부터 처리
-  const sorted = [...parts].sort((a, b) => b.idx - a.idx);
+  // 같은 객체의 두 구간(첨자를 건너 고른 글자 등)은 뒤 구간부터 — 앞 구간을 먼저 지우면 뒤 구간의 글자 위치가 밀린다
+  const sorted = normalizeParts(typeof doc.dropHiddenText === 'function' ? doc.dropHiddenText(i, parts) : parts);
   // 지우기 전 객체 글. 공백 조각(" ")은 옆 글자를 지워 공백(' ')으로 바꾸면 PDFium 텍스트 페이지가 이어진 공백으로 보고 빼서
   // 객체 글이 ''가 된다(redact → 'empty'). 원래 공백뿐이던 범위는 지울 글자가 없으니 건너뛴 조각으로 세지 않는다.
   // (뒤에서부터 처리하므로 아직 처리하지 않은 앞 조각의 인덱스는 그대로다)
-  const before = doc.objects(i);
-  for (const { idx, from, to } of sorted) {
-    const r = doc.redact(i, idx, from, to, undefined, { draw: false });
-    if (r.ok) { cut++; if (hiddenCovers || !before[idx]?.hidden) covers.push({ rect: r.rects[0], line: r.line }); continue; }
-    if (r.reason === 'empty' && !String(before[idx]?.text || '').slice(from, to).trim()) continue;
+  const before = doc.objects(i), queue = [];
+  for (const { idx, from, to } of sorted) { // 한 객체의 구간들은 한 번에 지운다
+    const last = queue[queue.length - 1];
+    if (last && last.src === idx) last.ranges.unshift([from, to]); else queue.push({ idx, src: idx, ranges: [[from, to]] });
+  }
+  // 객체 목록은 한 번 읽어 돌려쓴다(조각마다 다시 읽으면 글자마다 객체인 쪽에서 몇십 초가 걸린다). 번호가 밀리거나 사본을 지웠으면 다시 읽는다
+  let snap = before, fresh = true;
+  const reread = () => { snap = doc.objects(i); fresh = true; };
+  const work = () => { for (let q = 0; q < queue.length; q++) {
+    const { idx, src, ranges } = queue[q];
+    let r = doc.redact(i, idx, 0, 0, undefined, { draw: false, ranges, all: snap });
+    if (!r.ok && !fresh && (r.reason === 'charmap' || r.reason === 'empty')) { reread(); r = doc.redact(i, idx, 0, 0, undefined, { draw: false, ranges, all: snap }); }
+    fresh = false;
+    if (r.ok) {
+      for (const p of queue.slice(q + 1)) p.idx += (r.shifts || []).reduce((n, [at, k]) => n + (at < p.idx ? k : 0), 0);
+      if (r.shifts || r.twins) reread();
+      cut += ranges.length;
+      if (!hiddenCovers && before[src]?.hidden) continue;
+      ranges.forEach(([from, to], z) => {
+        const t = r.tilted && typeof doc.addPolygon === 'function' ? tiltCover(before[src], from, to) : null; // 회전·기울임: 고른 글자만큼만 글자 방향 덮개
+        if (t?.flat) covers.push({ rect: { x0: t.u0 - TILT_PAD, x1: t.u1 + TILT_PAD, y0: t.v0 - TILT_PAD, y1: t.v1 + TILT_PAD }, line: { y: t.v, em: t.em } });
+        else if (t) tilts.push(t);
+        else covers.push({ rect: r.rects[z], line: r.line });
+      });
+      continue;
+    }
+    if (r.reason === 'empty' && !ranges.some(([from, to]) => String(before[src]?.text || '').slice(from, to).trim())) continue;
     // 글자 단위로 못 자르는 객체(조각 텍스트 charmap, 회전·기울임 rotated): 객체 전체를 공백으로 지우고 상자를 따로 덮는다
     if (r.reason === 'charmap' || r.reason === 'rotated') {
       const all = doc.objects(i), obj = all[idx];
@@ -207,8 +241,10 @@ function maskParts(doc, i, parts, { color, fallbackRects = [], forms = true, lin
         const b = obj.bounds;
         covers.push(band ? { rect: { x0: b.x0, x1: b.x1, y0: Math.min(b.y0, band.y0), y1: Math.max(b.y1, band.y1) }, line: { y: band.y, em: band.em } } : { rect: b });
       }
+      reread();
     } else skipped.push({ idx, reason: r.reason });
-  }
+  } };
+  if (typeof doc.batch === 'function') doc.batch(work); else work();
   // 덮개 색은 글자를 다 지운 뒤 합친 상자에서 잰다('auto')
   const lineRects = lineCovers ? mergeLineCovers(covers) : [], tiltRects = lineCovers ? mergeTiltCovers(tilts) : [], extra = fallbackRects || [];
   // v6: 덮개 밑 양식 안 내용 지우기(덮개를 그리기 전에 — 'auto' 색은 지금 보이는 그대로에서 잰다)
@@ -353,9 +389,9 @@ function redactArea(doc, i, rect, { color, xf = null } = {}) {
   const paths = doc.removePathsIn(i, box, { xf }) + f.paths; // 양식 안에서 뺀 도형·칠한 그림도 센다
   const images = doc.redactImagesIn(i, box, fill, { xf });
   images.painted += f.images.painted; images.removed += f.images.removed;
-  // hiddenCovers: false — 보이지 않는 글자(OCR 검색용 층)는 지우기만 하고 줄 덮개를 그리지 않는다. 가릴 그림 픽셀은 영역 안에서 이미 칠했고
-  // 영역 덮개가 그 자리를 덮는다. 줄 덮개를 그리면 끌어 감싼 영역 밖(표 칸 테두리·옆 글씨)까지 지워졌다(2026-12-07 사용자 보고: OCR한 스캔 신청서)
-  const r = redactRanges(doc, i, doc.charRangesIn(i, box, { xf }), { color: fill, extraRects: xf ? [] : [box], forms: false, lineCovers: !xf, hiddenCovers: false });
+  // 줄 덮개는 그리지 않는다(끈 네모만 덮는다). 글자는 파일에서 지웠고 그림 픽셀은 영역 안에서 이미 칠했으니 더 덮을 것이 없다.
+  // 줄 덮개를 그리면 끌어 감싼 영역 밖(표 칸 테두리·옆 글씨)까지 가려졌다(2026-12-07 사용자 보고: OCR 글자, 2026-12-22: 보이는 글자도 같게)
+  const r = redactRanges(doc, i, doc.charRangesIn(i, box, { xf }), { color: fill, extraRects: xf ? [] : [box], forms: false, lineCovers: false, hiddenCovers: false });
   const unsupported = [];
   for (const u of [...f.unsupported, ...(r.unsupported || [])]) addNote(unsupported, u.reason, u.count);
   const left = typeof doc.areaLeftovers === 'function' ? doc.areaLeftovers(i, box, { xf }) : { shading: 0 };
@@ -412,7 +448,7 @@ function editRuns(doc, i, req = {}) {
     const len = objects[idx].text.length, cuts = [...set].filter((k) => k > 0 && k < len).sort((a, b) => a - b);
     const r = doc.splitText(i, idx, cuts);
     if (!r.ok) throw new Error(r.reason || '글자 조각을 나누지 못했습니다.');
-    segs.set(idx, { bounds: [0, ...cuts, len], idxs: r.idxs });
+    segs.set(idx, { bounds: r.bounds || [0, ...cuts, len], idxs: r.idxs });
   }
   if (segs.size) objects = doc.objects(i);
   const segmentsOf = (c) => {
