@@ -387,12 +387,27 @@ function openWith(P, buffer, password) {
     } finally { free(outLen); }
   };
 
+  // 공백이 빈 글리프로 그려지는가. Word의 부분 글꼴은 공백을 다른 글꼴로 그려서 공백 글리프가 없고, 그 글꼴로 ' '을 쓰면 □가 보인다(2026-12-22 감사)
+  const blankGlyph = (font, ch, size) => { const gp = P.FPDFFont_GetGlyphPath(font, ch.codePointAt(0), size || 12); return !gp || !(P.FPDFGlyphPath_CountGlyphSegments(gp) > 0); };
+  // 객체 글 [from, to)를 다시 써도 자리가 같은 조각들로 나눈다: 글자 사이 간격(커닝·자간)이 바뀌는 자리, PDFium이 끼운 공백, skip(k)인 글자,
+  // 공백 글리프가 없는 글꼴의 공백에서 끊는다. item: objects()의 항목(glyphs 포함). 반환 [[a, b], …]
+  const evenRuns = (item, from, to, font, skip = () => false) => {
+    const t = item.text, g = item.glyphs, m = item.matrix, len = Math.hypot(m[0], m[1]) || 1, em = (item.size || 1) * len;
+    const gen = new Set(item.gen || []), noSpace = !blankGlyph(font, ' ', item.size), U = (k) => (g[k][0] * m[0] + g[k][1] * m[1]) / len, runs = [];
+    for (let k = from, s0 = -1; k <= to; k++) {
+      const end = k === to || skip(k) || gen.has(k) || (noSpace && /\s/.test(t[k]));
+      const brk = !end && s0 >= 0 && !/[\uDC00-\uDFFF]/.test(t[k]) && Math.abs(U(k) - (U(k - 1) + g[k - 1][2])) > 0.005 * em;
+      if (s0 >= 0 && (end || brk)) { if (t.slice(s0, k).trim()) runs.push([s0, k]); s0 = -1; }
+      if (!end && s0 < 0) s0 = k;
+    }
+    return runs;
+  };
   const canRender = (font, text, size) => {
     const sz = size || 12;
     const a = P.FPDFFont_GetGlyphPath(font, 0xe000, sz);
     const notdef = a && a === P.FPDFFont_GetGlyphPath(font, 0xf8ff, sz) ? a : 0;
     for (const ch of text) {
-      if (/\s/.test(ch)) continue;
+      if (/\s/.test(ch)) { if (/[ \u00a0]/.test(ch) && !blankGlyph(font, ch, sz)) return false; continue; }
       const gp = P.FPDFFont_GetGlyphPath(font, ch.codePointAt(0), sz);
       if (!gp || gp === notdef) return false;
     }
@@ -1039,17 +1054,18 @@ function openWith(P, buffer, password) {
         if (space != null && gaps[j] > base + GEN_SPACE_MIN_EM) keep.add(space);
       }
     }
-    let text = ''; const at = [], geo = wantGeo ? [] : null;
+    let text = ''; const at = [], geo = wantGeo ? [] : null, gen = [];
     list.forEach((x, k) => {
       if (x.gen && !(keep && keep.has(k))) return;
       const ch = charOf(x.u);
+      if (x.gen) gen.push(text.length);
       text += ch;
       for (let q = 0; q < ch.length; q++) {
         at.push(x.c);
         if (geo) { const g = geos[k]; geo.push(q ? [g.x + g.w, g.y, 0] : [g.x, g.y, g.w]); }
       }
     });
-    return { text, at, geo };
+    return { text, at, geo, gen };
   };
   // 글자 범위 [start, end)의 사각형(줄마다 하나, FPDFText_CountRects/GetRect) → [[l,b,r,t], …] 회전 전 페이지 좌표
   const rangeRects = (tp, start, end) => {
@@ -1754,6 +1770,7 @@ function openWith(P, buffer, password) {
             const info = objText(tp, o, byObj.get(o) || [], gbuf, true);
             item.text = info.text;
             item.glyphs = info.geo.map((g) => [r2(g[0]), r2(g[1]), r2(g[2])]);
+            if (info.gen.length) item.gen = info.gen; // PDFium이 끼운 공백의 자리(그린 글자가 아니다)
             P.FPDFTextObj_GetFontSize(o, scratch);
             item.size = f32(scratch);
             const font = P.FPDFTextObj_GetFont(o);
@@ -1956,6 +1973,7 @@ function openWith(P, buffer, password) {
       const p = page(i);
       const o = P.FPDFPage_GetObject(p, idx);
       if (!o || P.FPDFPageObj_GetType(o) !== OBJ_TEXT) return { ok: false, fallbackFont: false, reason: '텍스트 상자를 다시 선택하세요.' };
+      if (newText === ' ' && !forceNew) return { ok: api._blankText(i, idx), fallbackFont: false }; // 비우기 — 공백 글리프가 없는 글꼴에서도 □가 안 보이게
 
       const scratch = mal(24); // FS_MATRIX(6 float) 겸 float/색 버퍼
       const u16 = utf16(newText);
@@ -2229,8 +2247,10 @@ function openWith(P, buffer, password) {
         const ks = [...new Set(cuts)].filter((k) => k > 0 && k < text.length).sort((a, b) => a - b);
         if (!ks.length) return { ok: true, idxs: [idx] };
         if (item.glyphs.length !== text.length || !item.matrix || Math.abs(item.matrix[1]) > 1e-3) return { ok: false, reason: '이 글자 조각은 나눌 수 없습니다(회전·글자 대응 문제).' };
-        const bounds = [0, ...ks, text.length], segs = bounds.slice(0, -1).map((a, j) => text.slice(a, bounds[j + 1]));
         const font = P.FPDFTextObj_GetFont(o), size = item.size;
+        // 자간·커닝이 있는 글은 조각을 SetText로 다시 쓰면 간격이 풀려 최대 19pt까지 밀렸다(2026-12-22) → 간격이 바뀌는 자리에서도 나눠 모든 글자를 제자리에 둔다
+        const ends = [0, ...ks, text.length], starts = ends.slice(0, -1).flatMap((a, j) => evenRuns(item, a, ends[j + 1], font).map(([x], q) => (q ? x : a)));
+        const bounds = [...new Set([0, ...ks, ...starts, text.length])].sort((a, b) => a - b), segs = bounds.slice(0, -1).map((a, j) => text.slice(a, bounds[j + 1]));
         if (segs.some((t) => !canRender(font, t, size))) return { ok: false, reason: '이 글자 조각은 원래 글꼴로 나눌 수 없습니다.' };
         const s = mal(24), idxs = [idx];
         try {
@@ -2252,7 +2272,7 @@ function openWith(P, buffer, password) {
           const u = utf16(segs[0]); const ok = P.FPDFText_SetText(o, u); free(u);
           if (!ok) return { ok: false, reason: '앞 조각을 고치지 못했습니다.' };
           regen(p);
-          return { ok: true, idxs };
+          return { ok: true, idxs, bounds };
         } finally { free(s); }
       });
     },
@@ -2579,6 +2599,181 @@ function openWith(P, buffer, password) {
     },
 
     // color: [r,g,b,a] | 'auto'(배경색 추출) | 생략(검정)
+    // 글자 구간들 ranges([[from, to], …])을 객체에서 한 번에 지운다(나눠 지우면 ③에서 객체가 쪼개져 다음 구간의 글자 위치가 틀어진다). 남는 글자는 한 치도 움직이지 않는다(자간·커닝·장평·회전 그대로). 덮개는 그리지 않는다.
+    //   ① 남는 글자가 없으면 공백 하나로 바꾼다 — 객체 번호가 그대로여야 부른 쪽이 뒤에서부터 차례로 처리할 수 있다
+    //   ② PDFium의 EPDFText_RedactInQuads: 글자 코드를 빼고 그 진행 폭을 간격으로 남긴다. 네모는 글자 가운데의 점만 한 것으로 —
+    //      글자 상자로 넘기면 겹치는 옆 글자까지 지운다. 같은 자리에 겹친 다른 글 객체는 지우는 동안 쪽 밖으로 옮겨 둔다
+    //   ③ ②가 듣지 않는 글꼴(내장하지 않은 CJK 등): 남는 글자를 간격이 바뀌는 자리마다 나눠 원래 글자 자리에 놓는다(앞 조각 = 원래 객체, 나머지 = idx+1…)
+    // 예전에는 앞·뒤 글자를 SetText로 다시 써서 간격이 풀려 옆 글자가 최대 12pt 밀렸고, 회전한 줄은 한 낱말만 가려도 줄 전체를 지웠다(2026-12-22 감사)
+    // item: objects()의 항목(지우기 전) · shift: 사본(글자가 '')은 대상의 글자 자리를 이만큼 옮겨 쓴다. 반환 { ok, inserted(③에서 끼운 첫 객체 또는 -1), n } | { ok:false, reason }
+    _cutGlyphs(i, idx, item, ranges, all, shift = [0, 0]) {
+      const inCut = (k) => ranges.some(([a, b]) => k >= a && k < b);
+      const p = page(i), o = P.FPDFPage_GetObject(p, idx), text = item.text, m = item.matrix, n = text.length;
+      const len = Math.hypot(m[0], m[1]) || 1, cos = m[0] / len, sin = m[1] / len, em = (item.size || 1) * len;
+      const g = item.glyphs.map(([x, y, w]) => [x + shift[0], y + shift[1], w]);
+      const blank = (k) => /\s/.test(text[k]) || /[\uDC00-\uDFFF]/.test(text[k]);
+      const cut = [];
+      for (let k = 0; k < n; k++) if (inCut(k) && !blank(k)) cut.push(k);
+      // 합자(ffi 한 글리프)의 일부만 고르면 글리프가 통째로 지워진다 — 같은 자리의 글자는 함께 지워지는 것으로 본다
+      const mate = (k) => cut.some((q) => Math.hypot(g[q][0] - g[k][0], g[q][1] - g[k][1]) < 0.02);
+      const keep = [];
+      for (let k = 0; k < n; k++) if (!inCut(k) && !blank(k) && !mate(k)) keep.push(k);
+      const setTo = (obj, t) => { const u = utf16(t); try { return !!P.FPDFText_SetText(obj, u); } finally { free(u); } };
+      // 소프트 하이픈을 공백 글리프로 그리는 PDF(Chrome)는 그 글꼴의 공백이 '-'로 다시 읽힌다 → 표준 글꼴로 비운다
+      if (!keep.length) return api._blankText(i, idx, /[-\u00ad\ufffe]/.test(text)) ? { ok: true, inserted: -1, n: 0 } : { ok: false, reason: 'prefix' };
+      if (!cut.length) return { ok: true, inserted: -1, n: 0 }; // 공백만 골랐다 — 그린 글자가 없다
+      // 지운 뒤 확인: 남을 글자가 제자리에 있고 지울 글자는 없다
+      const verify = () => {
+        const t = api.objects(i)[idx];
+        if (!t || t.type !== 'text') return false;
+        const near = (k, tol) => t.glyphs.some((q, j) => t.text[j] === text[k] && Math.hypot(q[0] - g[k][0], q[1] - g[k][1]) <= tol);
+        return keep.every((k) => near(k, 0.3)) && !cut.some((k) => near(k, 0.1));
+      };
+      const count = P.FPDFPage_CountObjects(p), saved = [], ink = item.text === all[idx].text ? api.charBoxes(i, idx) : item.boxes || [];
+      const b0 = item.bounds;
+      for (const t of all) { // 겹친 다른 글은 잠시 치운다(표 안내 글 위의 글상자, 그림자 사본)
+        if (t.idx === idx || t.type !== 'text' || !t.matrix || !overlaps(t.bounds, { x0: b0.x0 - em, y0: b0.y0 - em, x1: b0.x1 + em, y1: b0.y1 + em })) continue;
+        const h = P.FPDFPage_GetObject(p, t.idx), tm = h && matOf(h);
+        if (tm) { saved.push([h, tm]); setMatrix(h, [tm[0], tm[1], tm[2], tm[3], tm[4] + 1e5, tm[5] + 1e5]); }
+      }
+      const q = mal(32 * cut.length);
+      let done = false;
+      try {
+        cut.forEach((k, j) => {
+          const up = 0.3 * (item.size || 1); // 글자 높이 가운데쯤(글자 공간의 위 방향 = 행렬의 c, d)
+          let x = g[k][0] + cos * g[k][2] / 2 + m[2] * up, y = g[k][1] + sin * g[k][2] / 2 + m[3] * up;
+          const b = ink[k]; // 잉크 상자를 알면 그 가운데(마침표·쉼표는 글자 높이 가운데에 잉크가 없다)
+          if (b && b.x1 > b.x0 && b.y1 > b.y0) { x = (b.x0 + b.x1) / 2 + shift[0]; y = (b.y0 + b.y1) / 2 + shift[1]; }
+          const e = Math.min(0.05, em * 0.01);
+          [x - e, y + e, x + e, y + e, x - e, y - e, x + e, y - e].forEach((v, z) => M.setValue(q + j * 32 + z * 4, v, 'float'));
+        });
+        done = !!P.EPDFText_RedactInQuads(p, q, cut.length, false, false);
+      } finally { free(q); for (const [h, tm] of saved) setMatrix(h, tm); }
+      if (P.FPDFPage_CountObjects(p) < count) { // 비었다고 보고 객체를 뺐다 — 번호를 지키는 빈 자리를 놓는다
+        const ph = P.FPDFPageObj_NewTextObj(doc, 'Helvetica', 1);
+        setTo(ph, ' '); P.FPDFPage_InsertObjectAtIndex(p, ph, idx);
+        done = false;
+      }
+      if (done) regen(p);
+      if (done && (item.text !== all[idx].text || verify())) return { ok: true, inserted: -1, n: 0 }; // 사본은 텍스트 페이지에 안 보여 확인할 수 없다
+      // ③ 조각으로 나눠 다시 놓기
+      const obj = P.FPDFPage_GetObject(p, idx), font = P.FPDFTextObj_GetFont(obj);
+      const runs = evenRuns(item, 0, n, font, (k) => inCut(k) || mate(k));
+      if (runs.some(([a, b]) => !canRender(font, text.slice(a, b), item.size))) return { ok: false, reason: 'suffix-font' };
+      let at = idx;
+      for (const [a, b] of runs) {
+        const t = text.slice(a, b), mm = [m[0], m[1], m[2], m[3], g[a][0], g[a][1]];
+        if (at === idx) { if (!setTo(obj, t)) return { ok: false, reason: 'prefix' }; setMatrix(obj, mm); at++; continue; }
+        const neo = P.FPDFPageObj_CreateTextObj(doc, font, item.size || 12);
+        if (!neo || !setTo(neo, t)) { if (neo) P.FPDFPageObj_Destroy(neo); return { ok: false, reason: 'suffix-font' }; }
+        setMatrix(neo, mm);
+        api._likeText(obj, neo, item);
+        P.FPDFPage_InsertObjectAtIndex(p, neo, at++);
+      }
+      regen(p);
+      return { ok: true, inserted: at > idx + 1 ? idx + 1 : -1, n: at - idx - 1 };
+    },
+    // 글 객체를 제자리에서 비운다(공백 하나 — 빈 문자열로 SetText하면 PDFium이 죽는다). 객체 번호는 그대로다.
+    // 공백 글리프가 없는 글꼴이면 □가 그려지므로 표준 글꼴의 공백 객체로 바꾼다
+    _blankText(i, idx, std = false) {
+      const p = page(i), o = P.FPDFPage_GetObject(p, idx), s = mal(4), u = utf16(' ');
+      try {
+        const size = P.FPDFTextObj_GetFontSize(o, s) ? f32(s) : 12;
+        if (!std && blankGlyph(P.FPDFTextObj_GetFont(o), ' ', size)) { if (!P.FPDFText_SetText(o, u)) return false; regen(p); return true; }
+        const neo = P.FPDFPageObj_NewTextObj(doc, 'Helvetica', size || 12);
+        if (!neo || !P.FPDFText_SetText(neo, u)) { if (neo) P.FPDFPageObj_Destroy(neo); return false; }
+        const m = matOf(o); if (m) setMatrix(neo, m);
+        api._likeText(o, neo, { color: [0, 0, 0, 255] });
+        if (!P.FPDFPage_RemoveObject(p, o)) { P.FPDFPageObj_Destroy(neo); return false; }
+        P.FPDFPageObj_Destroy(o);
+        P.FPDFPage_InsertObjectAtIndex(p, neo, idx);
+        regen(p);
+        return true;
+      } finally { free(s); free(u); }
+    },
+    // 숨은 대체 글(/Span의 ActualText·Alt·E): 글리프를 지워도 표식의 글이 그대로 읽히고 복사된다(Chrome의 작은 대문자, 합자·장식 글자).
+    // 가릴 객체에 달려 있으면 같은 글의 표식을 이웃 객체에서까지 떼고, 가릴 조각을 글리프 기준으로 다시 잡아 돌려준다.
+    // 글자 수가 글리프와 맞지 않으면 그 표식이 덮은 객체를 통째로 가린다(일부만 남기면 무엇이 지워졌는지 알 수 없다)
+    dropHiddenText(i, parts) {
+      const p = page(i), KEYS = ['ActualText', 'Alt', 'E'];
+      const key = (o) => {
+        for (let k = 0, n = P.FPDFPageObj_CountMarks(o); k < n; k++) { const mk = P.FPDFPageObj_GetMark(o, k); for (const q of KEYS) { const v = mk && markParam(mk, q); if (v) return q + '\0' + v; } }
+        return null;
+      };
+      const at = (k) => P.FPDFPage_GetObject(p, k), count = P.FPDFPage_CountObjects(p), spans = [];
+      for (const c of parts) {
+        const o = at(c.idx), v = o && key(o);
+        if (!v || spans.some((s) => s.v === v && s.idxs.includes(c.idx))) continue;
+        const idxs = [c.idx];
+        for (let k = c.idx - 1; k >= 0 && key(at(k)) === v; k--) idxs.unshift(k);
+        for (let k = c.idx + 1; k < count && key(at(k)) === v; k++) idxs.push(k);
+        spans.push({ v, idxs });
+      }
+      if (!spans.length) return parts;
+      const before = api.objects(i);
+      for (const { idxs } of spans) for (const k of idxs) {
+        const o = at(k);
+        for (let z = P.FPDFPageObj_CountMarks(o) - 1; z >= 0; z--) { const mk = P.FPDFPageObj_GetMark(o, z); if (mk && KEYS.some((q) => markParam(mk, q))) P.FPDFPageObj_RemoveMark(o, mk); }
+      }
+      P.FPDFPage_GenerateContent(p);
+      const after = api.objects(i), out = [];
+      for (const c of parts) {
+        const sp = spans.find((s) => s.idxs.includes(c.idx));
+        if (!sp) { out.push(c); continue; }
+        const T = sp.idxs.filter((k) => after[k].type === 'text'), olds = T.map((k) => before[k].text || ''), news = T.map((k) => after[k].text || '');
+        if (olds.join('').length !== news.join('').length) { for (const [j, k] of T.entries()) if (news[j].length) out.push({ idx: k, from: 0, to: news[j].length }); continue; }
+        const j0 = T.indexOf(c.idx), base = olds.slice(0, j0).join('').length;
+        let off = 0;
+        T.forEach((k, j) => { const a = Math.max(base + c.from, off) - off, b = Math.min(base + c.to, off + news[j].length) - off; if (a < b) out.push({ idx: k, from: a, to: b }); off += news[j].length; });
+      }
+      return out;
+    },
+    // 새 글 객체에 원래 객체의 색·그리기 방식·마크를 옮긴다. 렌더 모드는 투명(3·7)까지 그대로 — OCR 투명 글자의 조각이 보이게 되면 안 된다
+    _likeText(src, neo, item) {
+      P.FPDFPageObj_SetFillColor(neo, item.color[0], item.color[1], item.color[2], item.color[3]);
+      copyTextStyle(src, neo);
+      P.FPDFTextObj_SetTextRenderMode(neo, P.FPDFTextObj_GetTextRenderMode(src));
+      const gid = groupOf(src); if (gid) tagGroup(neo, gid);
+      const fm = findMark(src, 'RetextPdfFont'); if (fm) tagFont(neo, { id: markParam(fm, 'id') || '', label: markParam(fm, 'label') || '' });
+      copyStyleMark(src, neo);
+    },
+    // 객체의 일부 글자(줄 상자가 객체 하나의 한 부분일 때 — 표 한 행을 객체 하나로 그린 PDF)를 따로 떼어 새 객체로 만든다.
+    // 그 상자만 옮기거나 묶을 수 있게. parts: [{ idx, from?, to? }] → 다룰 객체 번호들. 새 객체는 맨 뒤에 놓아 앞 번호는 그대로다
+    detachParts(i, parts) {
+      return api.batch(() => {
+        const p = page(i), byIdx = new Map();
+        for (const c of parts) { if (!byIdx.has(c.idx)) byIdx.set(c.idx, []); byIdx.get(c.idx).push(c); }
+        let out = [];
+        for (const [idx, list] of [...byIdx].sort((a, b) => b[0] - a[0])) {
+          const all = api.objects(i), item = all[idx], text = item?.text || '', n = text.length;
+          if (!item) continue;
+          const ranges = list.map((c) => [c.from ?? 0, c.to ?? n]).sort((a, b) => a[0] - b[0]);
+          const rest = [...text].length && [...Array(n).keys()].some((k) => text[k].trim() && !ranges.some(([a, b]) => k >= a && k < b));
+          if (item.type !== 'text' || !rest) { out.push(idx); continue; } // 객체 전부 — 나눌 것이 없다
+          if (ranges.some(([a, b]) => !(a >= 0 && a < b && b <= n)) || !item.matrix || item.glyphs.length !== n) return { ok: false, reason: '문서가 바뀌었습니다. 상자를 다시 선택하세요.' };
+          const o = P.FPDFPage_GetObject(p, idx), font = P.FPDFTextObj_GetFont(o), g = item.glyphs, m = item.matrix, runs = [];
+          for (const [a, b] of ranges) runs.push(...evenRuns(item, a, b, font));
+          if (!runs.length) continue;
+          if (runs.some(([a, b]) => !canRender(font, text.slice(a, b), item.size))) return { ok: false, reason: '이 글자는 원래 글꼴로 나눌 수 없어 따로 옮길 수 없습니다.' };
+          const made = [];
+          for (const [a, b] of runs) {
+            const neo = P.FPDFPageObj_CreateTextObj(doc, font, item.size || 12), u = utf16(text.slice(a, b)), ok = neo && P.FPDFText_SetText(neo, u);
+            free(u);
+            if (!ok) { if (neo) P.FPDFPageObj_Destroy(neo); return { ok: false, reason: '나눈 조각을 만들지 못했습니다.' }; }
+            setMatrix(neo, [m[0], m[1], m[2], m[3], g[a][0], g[a][1]]);
+            api._likeText(o, neo, item);
+            made.push(neo);
+          }
+          const r = api._cutGlyphs(i, idx, item, ranges, all);
+          if (!r.ok) { for (const neo of made) P.FPDFPageObj_Destroy(neo); return { ok: false, reason: '이 글자는 따로 떼어 낼 수 없습니다.' }; }
+          out = out.map((k) => k + r.n); // 큰 번호부터 하므로 앞서 정한 번호는 모두 이 객체 뒤다 — 바로 뒤에 끼운 조각만큼 민다
+          for (const neo of made) { P.FPDFPage_InsertObject(p, neo); out.push(P.FPDFPage_CountObjects(p) - 1); }
+        }
+        regen(p);
+        return { ok: out.length > 0, idxs: [...new Set(out)] };
+      });
+    },
+
     // 겹쳐 그린 사본: InDesign·한글의 가짜 굵게·그림자는 같은 낱말을 같은 자리에 같은 글꼴로 두 번 그린다.
     // PDFium 텍스트 페이지는 뒤 것을 중복으로 보고 빼므로(objects() 텍스트 '', charBoxes 빈 배열) 화면에 안 잡히지만,
     // 보이는 것만 지우면 저장 뒤 더는 중복이 아닌 사본에서 지운 글자가 다시 읽힌다(글리프도 덮개 밑에 남는다).
@@ -2586,17 +2781,18 @@ function openWith(P, buffer, password) {
     //   대상의 텍스트·글자 상자로 같은 자르기를 한다. 인덱스가 밀리지 않게 큰 인덱스부터 처리한다.
     // opts.draw === false: 덮개를 그리지 않고 영역(rects)과 줄 정보(line: 기준선 y·글자 크기 em)만 돌려준다 —
     // /api/pdf/mask(pdf-edit-service.maskParts)가 한 요청의 덮개를 줄마다 사각형 하나로 합쳐 그린다(4.0.1)
+    // opts.ranges: 한 객체의 구간 여러 개([[from, to], …]) — rects는 구간마다 하나. opts.all: 미리 읽은 objects(i)(큰 쪽에서 조각마다 다시 읽지 않게)
+    // 회전·기울임·뒤집힌 글자는 rects 대신 tilted: true — 부른 쪽이 글자 방향 덮개(tiltCover)를 만든다(그릴 때는 여기서 돌린 사각형)
     redact(i, idx, from, to, color, opts = {}) {
       return api.batch(() => {
         const p = page(i);
         const o = P.FPDFPage_GetObject(p, idx);
         if (!o || P.FPDFPageObj_GetType(o) !== OBJ_TEXT) return { ok: false, reason: 'not-text' };
 
-        const all = api.objects(i), item = all[idx];
+        const all = opts.all || api.objects(i), item = all[idx];
         const text = item.text || '';
-        from = Math.max(0, Math.min(from | 0, text.length));
-        to = Math.max(from, Math.min(to | 0, text.length));
-        if (from === to) return { ok: false, reason: 'empty' };
+        const ranges = (opts.ranges || [[from, to]]).map(([a, b]) => { a = Math.max(0, Math.min(a | 0, text.length)); return [a, Math.max(a, Math.min(b | 0, text.length))]; }).filter(([a, b]) => b > a);
+        if (!ranges.length) return { ok: false, reason: 'empty' };
 
         const area = (r) => (r.x1 - r.x0) * (r.y1 - r.y0);
         const overlap = (a, b) => {
@@ -2606,81 +2802,50 @@ function openWith(P, buffer, password) {
         const twins = all.filter((t) => t.idx !== idx && t.type === 'text' && t.font === item.font
           && (t.text === '' || t.text === text) && overlap(t.bounds, item.bounds) >= 0.8).map((t) => t.idx);
 
-        // 글자 단위로 못 자르면(charmap·rotated) 서버가 객체 전체를 비운다 — 사본도 함께 비우도록 실패 결과에 사본 인덱스를 싣는다
-        const boxes = api.charBoxes(i, idx);
-        if (boxes.length !== text.length) return { ok: false, reason: 'charmap', twins };
+        // 글자 자리를 못 맞추면(charmap) 서버가 객체 전체를 비운다 — 사본도 함께 비우도록 실패 결과에 사본 인덱스를 싣는다
+        const boxes = api.charBoxes(i, idx), m = item.matrix;
+        if (boxes.length !== text.length || item.glyphs.length !== text.length) return { ok: false, reason: 'charmap', twins };
+        if (!m || [idx, ...twins].some((j) => !all[j].matrix)) return { ok: false, reason: 'matrix' };
+        const tilted = Math.abs(m[1]) > 0.01 || Math.abs(m[2]) > 0.01 || !(m[0] > 0) || !(m[3] > 0);
 
-        const scratch = mal(24);
-        try {
-          const mats = new Map(); // 객체별 행렬 a b c d e f
-          for (const j of [idx, ...twins]) {
-            if (!P.FPDFPageObj_GetMatrix(P.FPDFPage_GetObject(p, j), scratch)) return { ok: false, reason: 'matrix' };
-            const m = [0, 4, 8, 12, 16, 20].map((k) => f32(scratch + k));
-            if (Math.abs(m[1]) > 0.01 || Math.abs(m[2]) > 0.01) return { ok: false, reason: 'rotated', twins };
-            mats.set(j, m);
-          }
+        // 가릴 영역: 지워지는 글자 상자들의 합집합 (빈 상자는 무시), 없으면 객체 전체
+        const PAD = 0.5, band = tilted ? null : api.lineBand(i, item, all);
+        const rects = ranges.map(([from, to]) => {
+        let cover = null;
+        for (let k = from; k < to; k++) {
+          const b = boxes[k];
+          if (b.x1 <= b.x0) continue;
+          cover = cover
+            ? { x0: Math.min(cover.x0, b.x0), y0: Math.min(cover.y0, b.y0), x1: Math.max(cover.x1, b.x1), y1: Math.max(cover.y1, b.y1) }
+            : { ...b };
+        }
+        if (!cover) cover = { ...item.bounds };
+        cover = { x0: cover.x0 - PAD, y0: cover.y0 - PAD, x1: cover.x1 + PAD, y1: cover.y1 + PAD };
+        // 세로는 글자 상자가 아니라 줄 높이로(하이픈은 얇고 숫자·받침 글자는 굵어 글자별 덮개가 들쭉날쭉하다). 줄 정보가 없으면 글자 상자 그대로
+        return band ? { ...cover, y0: Math.min(cover.y0, band.y0), y1: Math.max(cover.y1, band.y1) } : cover;
+        });
 
-          // 가릴 영역: 지워지는 글자 상자들의 합집합 (빈 상자는 무시), 없으면 객체 전체
-          let cover = null;
-          for (let k = from; k < to; k++) {
-            const b = boxes[k];
-            if (b.x1 <= b.x0) continue;
-            cover = cover
-              ? { x0: Math.min(cover.x0, b.x0), y0: Math.min(cover.y0, b.y0), x1: Math.max(cover.x1, b.x1), y1: Math.max(cover.y1, b.y1) }
-              : { ...b };
-          }
-          if (!cover) cover = { ...item.bounds };
-          const PAD = 0.5;
-          cover = { x0: cover.x0 - PAD, y0: cover.y0 - PAD, x1: cover.x1 + PAD, y1: cover.y1 + PAD };
-          // 세로는 글자 상자가 아니라 줄 높이로(하이픈은 얇고 숫자·받침 글자는 굵어 글자별 덮개가 들쭉날쭉하다). 줄 정보가 없으면 글자 상자 그대로
-          const band = api.lineBand(i, item, all);
-          if (band) cover = { ...cover, y0: Math.min(cover.y0, band.y0), y1: Math.max(cover.y1, band.y1) };
+        let inserted = -1;
+        const shifts = []; // [[객체 번호(부르기 전), 그 바로 뒤에 끼운 조각 수], …] — 부른 쪽이 남은 번호를 고친다
+        for (const j of [idx, ...twins].sort((a, b) => b - a)) {
+          const tm = all[j].matrix;
+          const r = api._cutGlyphs(i, j, j === idx ? item : { ...item, boxes, matrix: tm, color: all[j].color, bounds: all[j].bounds }, ranges, all, j === idx ? undefined : [tm[4] - m[4], tm[5] - m[5]]);
+          if (!r.ok) return { ok: false, reason: r.reason };
+          if (r.n) shifts.push([j, r.n]);
+          if (j === idx) inserted = r.inserted;
+          else if (j < idx && inserted >= 0) inserted += r.n; // 앞쪽 사본의 조각이 대상 앞에 끼면 밀린다
+        }
 
-          const prefix = text.slice(0, from), suffix = text.slice(to);
-          // 상자 기준 상대 이동량. e 는 펜 시작점이라 첫 글자 상자 x0 와 lsb 만큼 어긋나므로
-          // 절대값이 아니라 (지운 뒤 첫 글자 − 원래 첫 글자) 차이를 쓴다. 사본은 같은 글자라 같은 이동량
-          const dx = suffix ? (boxes[to] && boxes[to].x1 > boxes[to].x0 ? boxes[to].x0 : cover.x1 + PAD) - boxes[0].x0 : 0;
-          let inserted = -1;
-
-          for (const j of [idx, ...twins].sort((a, b) => b - a)) {
-            const obj = P.FPDFPage_GetObject(p, j), it = all[j], m = mats.get(j);
-            // 대상보다 앞(z 아래)의 사본도 뒷부분은 대상 바로 뒤에 넣는다 — idx보다 앞 인덱스가 그대로여야 서버가 뒤에서부터 차례로 처리할 수 있다
-            const at = Math.max(j, idx) + 1;
-            if (suffix) {
-              const font = P.FPDFTextObj_GetFont(obj);
-              const neo = font ? P.FPDFPageObj_CreateTextObj(doc, font, it.size || 12) : 0;
-              const u16 = neo ? utf16(suffix) : 0;
-              if (!neo || !P.FPDFText_SetText(neo, u16)) {
-                if (u16) free(u16);
-                if (neo) P.FPDFPageObj_Destroy(neo);
-                return { ok: false, reason: 'suffix-font' };
-              }
-              free(u16);
-              m.forEach((v, k) => M.setValue(scratch + k * 4, k === 4 ? v + dx : v, 'float'));
-              P.FPDFPageObj_SetMatrix(neo, scratch);
-              P.FPDFPageObj_SetFillColor(neo, it.color[0], it.color[1], it.color[2], it.color[3]);
-              // 그리기 방식·마크도 옮긴다. 렌더 모드는 투명(3·7)까지 그대로 — OCR 투명 글자의 뒷부분이 보이게 되면 안 된다
-              copyTextStyle(obj, neo);
-              P.FPDFTextObj_SetTextRenderMode(neo, P.FPDFTextObj_GetTextRenderMode(obj));
-              const gid = groupOf(obj); if (gid) tagGroup(neo, gid);
-              const fm = findMark(obj, 'RetextPdfFont'); if (fm) tagFont(neo, { id: markParam(fm, 'id') || '', label: markParam(fm, 'label') || '' });
-              copyStyleMark(obj, neo);
-              let k = at;
-              if (!P.FPDFPage_InsertObjectAtIndex(p, neo, at)) { P.FPDFPage_InsertObject(p, neo); k = P.FPDFPage_CountObjects(p) - 1; }
-              if (j === idx) inserted = k;
-              else if (j < idx && inserted >= 0 && k <= inserted) inserted++; // 대상 뒷부분 앞에 끼면 한 칸 밀린다
-            }
-            // 빈 문자열로 SetText 하면 PDFium이 트랩으로 죽는다 → 공백 하나 (민감한 글자는 남지 않는다)
-            const pre = utf16(prefix || ' ');
-            const okPre = !!P.FPDFText_SetText(obj, pre);
-            free(pre);
-            if (!okPre) return { ok: false, reason: 'prefix' };
-          }
-
-          if (opts.draw !== false) api.addRect(i, cover, color === 'auto' ? api.sampleColor(i, cover) : (color || [0, 0, 0, 255]));
-          regen(p);
-          return { ok: true, rects: [cover], inserted, ...(band ? { line: { y: band.y, em: band.em } } : {}), ...(twins.length ? { twins: twins.length } : {}) };
-        } finally { free(scratch); }
+        if (opts.draw !== false) for (const [z, [from, to]] of ranges.entries()) {
+          const cover = rects[z], col = color === 'auto' ? api.sampleColor(i, cover) : (color || [0, 0, 0, 255]);
+          if (!tilted) { api.addRect(i, cover, col); continue; }
+          const ks = [...Array(to - from).keys()].map((k) => k + from), len = Math.hypot(m[0], m[1]) || 1, cos = m[0] / len, sin = m[1] / len, sz = item.size || 1;
+          const u = (k) => (item.glyphs[k][0] - m[4]) * cos + (item.glyphs[k][1] - m[5]) * sin, u0 = Math.min(...ks.map(u)) - PAD, u1 = Math.max(...ks.map((k) => u(k) + item.glyphs[k][2])) + PAD;
+          const pt = (q, v) => [m[4] + q * cos + v * sz * m[2], m[5] + q * sin + v * sz * m[3]];
+          api.addPolygon(i, [pt(u0, -0.25), pt(u1, -0.25), pt(u1, 0.85), pt(u0, 0.85)], col);
+        }
+        regen(p);
+        return { ok: true, rects, inserted, ...(shifts.length ? { shifts } : {}), ...(tilted ? { tilted: true } : {}), ...(band ? { line: { y: band.y, em: band.em } } : {}), ...(twins.length ? { twins: twins.length } : {}) };
       });
     },
 
@@ -3256,8 +3421,9 @@ function openWith(P, buffer, password) {
           const ok = P.FPDFText_GetCharBox(tp, c, s, s + 8, s + 16, s + 24); // left right bottom top
           const l = f64(s), r = f64(s + 8), b = f64(s + 16), t = f64(s + 24);
           if (!ok || !(r > l) || !(t > b)) continue;
-          const [cx, cy] = mxApply(xf, (l + r) / 2, (b + t) / 2);
-          if (cx >= rect.x0 && cx <= rect.x1 && cy >= rect.y0 && cy <= rect.y1) { if (cur) cur[1] = c + 1; else { cur = [c, c + 1]; ranges.push(cur); } }
+          const inside = (x, y) => { const [cx, cy] = mxApply(xf, x, y); return cx >= rect.x0 && cx <= rect.x1 && cy >= rect.y0 && cy <= rect.y1; };
+          // 잉크 가운데 또는 글자 칸 가운데가 영역 안이면 가린다 — '_'·','는 잉크가 줄 바닥에 있어 글자에 딱 맞춰 끌면 그것만 남았다
+          if (inside((l + r) / 2, (b + t) / 2) || (P.FPDFText_GetLooseCharBox(tp, c, s) && inside((f32(s) + f32(s + 8)) / 2, (f32(s + 4) + f32(s + 12)) / 2))) { if (cur) cur[1] = c + 1; else { cur = [c, c + 1]; ranges.push(cur); } }
           else cur = null;
         }
         return ranges;

@@ -2912,6 +2912,17 @@ $('#protectForm').onsubmit = async (e) => {
 const groupLines = (objs) => window.groupLines(objs, { mergeStyledRuns: true });
 // 상자의 객체 번호(중복 없이) — 객체 안 부분(15d, o.partFrom)은 한 객체가 두 상자에 나뉘어 들어 있다
 const lineIdxs = (line) => [...new Set(line.objs.map((o) => o.idx))];
+// 옮기기·묶기에 보낼 것: 상자가 객체의 일부 글자면 그 범위도(parts) — 서버가 그 글자만 떼어 옮겨 옆 칸이 따라오지 않는다
+const boxTarget = (objs) => ({ idxs: [...new Set(objs.map((o) => o.idx))], ...(objs.some((o) => o.partFrom != null) ? { parts: objs.map((o) => (o.partFrom != null ? { idx: o.idx, from: o.partFrom, to: o.partFrom + o.text.length } : { idx: o.idx })) } : {}) });
+// 가리기에 보낼 조각: 글이 있는 객체마다 상자에 든 글자 범위만
+const maskAllParts = (objs) => objs.filter((o) => o.text.length).map((o) => ({ idx: o.idx, from: o.partFrom || 0, to: (o.partFrom || 0) + o.text.length }));
+// 가리기 결과 안내. 지우지 못한 조각(skipped)은 덮지도 않았으므로 "완료"라고 하지 않는다
+const MASK_FAIL = '가리지 못했습니다 — 이 글자는 가릴 수 없는 형식입니다. 사각형 가리기로 덮으세요';
+function maskNote(r, done) {
+  if (r.ok === false) return MASK_FAIL;
+  const n = (r.skipped || []).length;
+  return n ? `⚠ ${n}곳은 글자를 지울 수 없어 가리지 않았습니다 — 그 자리는 사각형 가리기로 덮으세요` : done;
+}
 // 이동·크기 조절: 서버가 거절하거나 연결이 끊겨도(apiPost가 이미 오류를 띄웠다) 상자가 옮겨진 채 남지 않도록 항상 다시 그린다
 async function mutateThenRefresh(i, path, payload) {
   try { await pdfMutate(path, payload); } catch {}
@@ -2932,8 +2943,7 @@ function drawOverlay(wrap, i, objs, page) {
     attachDrag(box, async (dxPx, dyPx) => {
       const { dx, dy } = screenDeltaToPdf(page, dxPx, dyPx);
       if (line.objs.some((o) => o.ocr && o.hidden)) { await refreshPage(i); return flash('검색용 글자를 옮기려면 먼저 내용을 고치세요.'); }
-      const idxs = lineIdxs(line);
-      await mutateThenRefresh(i, '/api/pdf/move', { name: cur, i, idxs, dx, dy });
+      await mutateThenRefresh(i, '/api/pdf/move', { name: cur, i, ...boxTarget(line.objs), dx, dy });
     }, (e) => (e && e.shiftKey ? toggleMulti(i, line, wrap, box) : e && (e.ctrlKey || e.metaKey) ? (clearMulti(), selectParagraph(i, line, wrap)) : (clearMulti(), selectLine(i, line, wrap, box)))); // Shift 클릭 = 여러 상자 선택, Ctrl 클릭 = 문단
     // 두 번 클릭 = 문단 전체(첫 클릭이 연 줄 편집기를 문단 편집기로 바꾼다)
     box.ondblclick = (e) => { if (tool !== 'edit' || e.shiftKey) return; e.preventDefault(); clearMulti(); selectParagraph(i, line, wrap); };
@@ -3075,8 +3085,7 @@ async function groupSelected() {
   const entries = [...multi.values()], i = entries[0].i;
   if (entries.some((e) => e.i !== i)) return flash('같은 쪽의 상자만 묶을 수 있습니다');
   if (entries.some((e) => e.line.objs.some((o) => o.ocr))) return flash('OCR 글자는 원래 위치를 지키기 위해 따로 고칩니다. 여러 낱말은 영역 글자 인식으로 선택하세요.');
-  const idxs = [...new Set(entries.flatMap((e) => lineIdxs(e.line)))];
-  await pdfMutate('/api/pdf/group', { name: cur, i, idxs });
+  await pdfMutate('/api/pdf/group', { name: cur, i, ...boxTarget(entries.flatMap((e) => e.line.objs)) });
   clearMulti(); await refreshPage(i);
   flash('그룹으로 묶었습니다 — 상자 하나로 편집·이동됩니다. 패널의 [그룹 해제]로 풉니다');
 }
@@ -3485,9 +3494,10 @@ function openInlineEditor(initialText, caret) {
   // 화살표 이동: 즉시 옮기고 같은 줄을 다시 선택해 패널을 유지한다
   async function nudge(sxScreen, syScreen) {
     const { i, objs } = selectedObj, wasPara = !!selectedObj.para;
-    const idxs = [...new Set(objs.map((o) => o.idx))], savedVal = ta.value, caret = { start: ta.selectionStart, end: ta.selectionEnd };
+    const savedVal = ta.value, caret = { start: ta.selectionStart, end: ta.selectionEnd };
     const { dx, dy } = screenDeltaToPdf(pdfPages[i], sxScreen, syScreen, 1); // scale=1: 화면 방향만 반영, 줌과 무관하게 고정 pt만큼 이동
-    await pdfMutate('/api/pdf/move', { name: cur, i, idxs, dx, dy });
+    const moved = await pdfMutate('/api/pdf/move', { name: cur, i, ...boxTarget(objs), dx, dy });
+    const idxs = moved.idxs || lineIdxs({ objs }); // 일부 글자를 떼어 옮겼으면 새 번호
     const boxed = await refreshPage(i);
     const hit = boxed.find(({ line }) => line.objs.some((o) => idxs.includes(o.idx)));
     if (!hit) return;
@@ -3502,9 +3512,9 @@ function openInlineEditor(initialText, caret) {
     selectedObj = null;
     await refreshPage(i);
     close();
-    if (r.ok === false) { flash('가리지 못했습니다 — 이 글자는 가릴 수 없는 형식입니다. 사각형 가리기로 덮으세요'); return; }
+    if (r.ok === false || r.skipped?.length) { flash(maskNote(r), 5000); return; }
     const sub = (maskedText || '').trim();
-    flash(sub && (r.textLeft || '').includes(sub) ? '⚠ 가린 글자가 텍스트에 남아 있습니다' : hid ? '가림 완료 — 텍스트는 제거됨. 이 글자는 그림으로도 그려져 있어 그림은 덮기만 했습니다' : '가림 완료 — 텍스트에서도 제거됨');
+    flash(sub && (r.textLeft || '').includes(sub) ? '가렸습니다 — ⚠ 같은 글자가 이 쪽 다른 곳에도 있습니다' : hid ? '가림 완료 — 텍스트는 제거됨. 이 글자는 그림으로도 그려져 있어 그림은 덮기만 했습니다' : '가림 완료 — 텍스트에서도 제거됨');
   }
   maskSelBtn.onclick = () => {
     const from = ta.selectionStart, to = ta.selectionEnd;
@@ -3514,7 +3524,7 @@ function openInlineEditor(initialText, caret) {
   };
   // 길이 0 조각(groupLines가 글을 비운 사본 — 가린 자리 안의 공백 조각·겹쳐 그린 빈 사본)은 가릴 글자가 없다 — 서버에 빈 범위를 보내지 않는다
   // 객체 안 부분(15d)은 그 부분의 글자 범위만(partFrom부터)
-  maskLineBtn.onclick = () => maskParts(selectedObj.objs.filter((o) => o.text.length).map((o) => ({ idx: o.idx, from: o.partFrom || 0, to: (o.partFrom || 0) + o.text.length })), selectedObj.text);
+  maskLineBtn.onclick = () => maskParts(maskAllParts(selectedObj.objs), selectedObj.text);
 }
 // ==== v6 글자 고치기: 쪽 위에서 바로 고치기(in-place) · 오른쪽 속성 창 · 고른 글자 모양 ====
 // 넓은 창(1180px 초과)에서 조각별 편집이 되는 줄·문단은 상자 자리에 겹친 편집기(contenteditable)로 바로 고친다 — 글꼴 크기·색·굵기를 흉내 내고,
@@ -4035,7 +4045,7 @@ async function inplaceMask(all) {
   if (st.dirty()) return flash('고친 글을 먼저 적용하거나 취소하세요');
   const sel = st.sel, { from, to } = st.selOffsets();
   let parts;
-  if (all) parts = sel.objs.filter((o) => o.text.length).map((o) => ({ idx: o.idx, from: o.partFrom || 0, to: (o.partFrom || 0) + o.text.length }));
+  if (all) parts = maskAllParts(sel.objs);
   else {
     if (from === to) return flash('가릴 글자를 고르세요');
     parts = mapRangeToParts(sel.objs, rawOffset(sel.text, from), rawOffset(sel.text, to), sel.seps);
@@ -4044,7 +4054,7 @@ async function inplaceMask(all) {
   dropInplace(); selectedObj = null;
   const r = await pdfMutate('/api/pdf/mask', { name, i, parts, color: maskColor() });
   await refreshPage(i);
-  flash(r.ok === false ? '가리지 못했습니다 — 이 글자는 가릴 수 없는 형식입니다. 사각형 가리기로 덮으세요' : '가림 완료 — 텍스트에서도 제거됨');
+  flash(maskNote(r, '가림 완료 — 텍스트에서도 제거됨'), r.skipped?.length ? 5000 : undefined);
 }
 $('#ppMaskSel').onclick = () => inplaceMask(false);
 $('#ppMaskAll').onclick = () => inplaceMask(true);
@@ -4811,9 +4821,9 @@ function openSearchHitCtxMenu(hitIdx, x, y) {
   maskLine.disabled = !line; if (!line) maskLine.title = '이 결과가 속한 줄을 찾지 못했습니다';
   maskLine.onclick = async () => {
     closeCtxMenu();
-    const r = await pdfMutate('/api/pdf/mask', { name: cur, i: hit.i, parts: line.objs.filter((o) => o.text.length).map((o) => ({ idx: o.idx, from: 0, to: o.text.length })), color: maskColor() });
+    const r = await pdfMutate('/api/pdf/mask', { name: cur, i: hit.i, parts: maskAllParts(line.objs), color: maskColor() });
     await refreshPage(hit.i);
-    flash(r.ok === false ? '가리지 못했습니다 — 사각형 가리기로 덮으세요' : '줄 전체를 가렸습니다'); runSearch(); // 객체 idx가 바뀌었을 수 있어 다시 찾는다
+    flash(maskNote(r, '줄 전체를 가렸습니다')); runSearch(); // 객체 idx가 바뀌었을 수 있어 다시 찾는다
   };
   menu.appendChild(maskLine);
   showCtxMenu(menu, x, y);
@@ -8762,7 +8772,7 @@ async function selRedact() {
   try { r = await pdfMutate('/api/pdf/mask', { name: cur, i: s.i, parts, color: maskColor() }); } catch { return; }
   await refreshPage(s.i);
   const sub = text.replace(/\s+/g, '').slice(0, 20);
-  flash(r.ok === false ? '가리지 못했습니다 — 사각형 가리기로 덮으세요' : sub && (r.textLeft || '').replace(/\s+/g, '').includes(sub) ? '⚠ 가린 글자가 텍스트에 남아 있습니다' : '고른 글자를 가렸습니다 — 텍스트에서도 지웠습니다 · Ctrl+Z로 되돌리기', 4000);
+  flash(r.ok === false || r.skipped?.length ? maskNote(r) : sub && (r.textLeft || '').replace(/\s+/g, '').includes(sub) ? '가렸습니다 — ⚠ 같은 글자가 이 쪽 다른 곳에도 있습니다' : '고른 글자를 가렸습니다 — 텍스트에서도 지웠습니다 · Ctrl+Z로 되돌리기', 4000);
 }
 
 // ==== v6 Wave F: 맞춤법 검사 ====

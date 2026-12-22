@@ -19,7 +19,15 @@
     const g = Array.isArray(o.glyphs) && o.glyphs.length === n ? o.glyphs : null;
     for (let k = 0; k < n; k++) {
       let x, y, w;
-      if (g) [x, y, w] = g[k];
+      if (g) {
+        [x, y, w] = g[k];
+        // 합자(ffi·tti가 글리프 하나): 글자들이 같은 자리·같은 폭으로 온다 → 폭을 고르게 나눠 글자마다 고를 수 있게
+        const same = (q) => q >= 0 && q < n && w > 0 && g[q][0] === x && g[q][1] === y && g[q][2] === w;
+        let a = k, b = k + 1;
+        while (same(a - 1)) a--;
+        while (same(b)) b++;
+        if (b - a > 1) { w /= b - a; x += cos * w * (k - a); y += sin * w * (k - a); }
+      }
       else { // 글자 자리를 모르면 객체 상자를 고르게 나눈다(합성 객체·옛 응답)
         const b = o.bounds || { x0: 0, y0: 0, x1: 0, y1: 0 }, cw = (b.x1 - b.x0) / Math.max(1, n);
         x = b.x0 + cw * k; y = b.y0 + DESC / (ASC + DESC) * (b.y1 - b.y0); w = cw;
@@ -53,7 +61,8 @@
             chars.push({ ch: sep[k], li, idx: null, pos: -1, p, dir: prev.dir, b: bbox(p) });
           }
         }
-        for (const c of cells) { const x = { ...c, li, idx: o.idx, b: bbox(c.p) }; chars.push(x); prev = x; }
+        for (const c of cells) { const x = { ...c, li, idx: o.idx, b: bbox(c.p), z: o.hidden ? -1 : o.idx }; // z: 겹친 글에서 위에 보이는 것(투명 글자는 맨 아래)
+          chars.push(x); prev = x; }
         if (!cells.length && sep && prev) prev = chars[chars.length - 1];
       });
       lineEnd.push(chars.length);
@@ -65,16 +74,20 @@
   function caretAt(model, x, y) {
     const cs = model.chars;
     if (!cs.length) return -1;
-    let best = 0, bestD = Infinity, bestAfter = false;
+    let best = 0, bestD = Infinity, bestAfter = false, bestZ = -2;
     for (let k = 0; k < cs.length; k++) {
       const c = cs[k], [cos, sin] = c.dir, p0 = c.p[0];
       const w = (c.p[1][0] - p0[0]) * cos + (c.p[1][1] - p0[1]) * sin;
       const h = (c.p[3][0] - p0[0]) * -sin + (c.p[3][1] - p0[1]) * cos;
       const u = (x - p0[0]) * cos + (y - p0[1]) * sin, v = (x - p0[0]) * -sin + (y - p0[1]) * cos;
       const du = u < 0 ? -u : u > w ? u - w : 0, dv = v < 0 ? -v : v > h ? v - h : 0;
-      const d = dv * 4 + du;
-      if (d < bestD - 1e-9) { bestD = d; best = k; bestAfter = u > w / 2; }
+      const d = dv * 4 + du, z = c.z ?? -2;
+      // 겹쳐 그린 글(양식 안내 글 위의 글상자)은 둘 다 거리 0 — 나중에 그려 위에 보이는 글자를 잡는다
+      if (d < bestD - 1e-9 || (d < 1e-9 && z > bestZ && c.li !== cs[best].li)) { bestD = d; best = k; bestAfter = u > w / 2; bestZ = z; }
     }
+    // 이모지 등 두 칸짜리 글자(서로게이트 쌍)의 가운데에는 커서를 두지 않는다
+    if (/[\uDC00-\uDFFF]/.test(cs[best].ch) && best > 0) { best--; bestAfter = true; }
+    if (bestAfter && /[\uDC00-\uDFFF]/.test(cs[best + 1]?.ch || '') && /[\uD800-\uDBFF]/.test(cs[best].ch)) return best + 2;
     return best + (bestAfter ? 1 : 0);
   }
   // 칸 번호 → 그 칸이 든 낱말 [a, b)(같은 줄 안). 글자·숫자가 아니면 그 칸 하나
@@ -97,8 +110,13 @@
     const k = caretAt(model, x, y);
     if (k < 0) return -1;
     const cs = model.chars;
-    const inside = (c) => x >= c.b.x0 && x <= c.b.x1 && y >= c.b.y0 && y <= c.b.y1;
-    if (k > 0 && inside(cs[k - 1])) return k - 1;
+    // 글자 방향으로 잰다 — 쪽 축 상자로 재면 기울어진 줄에서 옆 글자가 잡힌다
+    const inside = (c) => {
+      const [cos, sin] = c.dir, o = c.p[0], at = (q) => [(q[0] - o[0]) * cos + (q[1] - o[1]) * sin, (q[0] - o[0]) * -sin + (q[1] - o[1]) * cos];
+      const [u, v] = at([x, y]), [w, h] = at(c.p[2]);
+      return u >= 0 && u <= w && v >= 0 && v <= h;
+    };
+    if (k > 0 && inside(cs[k - 1])) return k > 1 && /[\uDC00-\uDFFF]/.test(cs[k - 1].ch) ? k - 2 : k - 1;
     return Math.min(k, cs.length - 1);
   }
 
